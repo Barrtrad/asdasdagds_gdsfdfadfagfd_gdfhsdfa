@@ -49,25 +49,48 @@
 <header>
     <img id="site-logo" src="https://cdn.discordapp.com/attachments/1318607369168621638/1569442267427504230/Untitled_-_02_augusti_2025_kl._22.07.37-10.png?ex=6af4ca03&is=6af37883&hm=d467ddf152b5ec1d09ff5a763654842d6d59575619c27129f2d3d28ce1d0cd1d&" alt="Järnvägsnätet Logo" />
     <nav style="position: absolute; left: 20px; top: 20px;">
-    <a href="index.html" style="font-weight: bold;">Tillbaka</a>
+    <a href="Home.html" style="font-weight: bold;">Tillbaka</a>
 </nav>
 </header>
 
+<body>
 <bodyLogin>
-    <div id="LogIn">
-        <div class="login-header">
-            <h2>Logga in</h2>
-        </div>
-        <div class="input box">
-            <input type="text" placeholder="Användarnamn" id="username" autocomplete="off">
-        </div>
-         <div class="input box">
-            <input type="password" placeholder="Lösenord" id="password" autocomplete="off">
-        </div>
+        <div id="LogIn">
+            <div class="login-header">
+                <h2>Logga in</h2>
+            </div>
+
             <div class="input box">
-            <input type="code" placeholder="Tjänstekod" id="code" autocomplete="off">
+                <input type="text"
+                    placeholder="Användarnamn"
+                    id="username"
+                    autocomplete="username">
+            </div>
+
+            <div class="input box">
+            <input type="password"
+                placeholder="Lösenord"
+                id="password"
+                autocomplete="current-password">
+                </div>
+
+                <label class="show-password">
+                    <input type="checkbox" id="showPassword">
+                    Visa lösenord
+                </label>
+
+            <div class="input box">
+                <input type="text"
+                    placeholder="Tjänstekod"
+                    id="serviceCode"
+                    autocomplete="off">
+            </div>
+
+            <div class="input box">
+                <button id="loginButton">Logga in</button>
+            </div>
         </div>
-        <div class="input box">
-            <button id="loginButton">Logga in</button>
-    </div>
+    </bodyLogin>
+
+    <script type="module" src="login.js"></script>
 </body>
