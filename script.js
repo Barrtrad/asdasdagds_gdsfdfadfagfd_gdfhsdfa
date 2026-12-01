@@ -169,6 +169,10 @@ trains.sort((a, b) => {
 document.getElementById("stationName")
 .innerHTML = currentStation;
 
+document.querySelector(".board .header").classList.toggle(
+    "has-station",
+    allTrains.some(train => train.Station === currentStation)
+);
 
 
 

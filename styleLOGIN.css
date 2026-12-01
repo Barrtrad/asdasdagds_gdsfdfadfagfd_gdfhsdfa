@@ -1,0 +1,37 @@
+bodyLogin { 
+    font-family: 'DM Sans', sans-serif; 
+    font-size: clamp(1rem, 4vw, 1.25rem);
+    margin: 0;
+    width: 100%;
+    min-height: 60vh;
+    box-sizing: border-box;
+    padding: clamp(16px, 8vw, 80px);
+    background: #f4f4f4; 
+    color: #333;
+    justify-content: center;
+    align-items: center;
+    display: flex;
+}
+
+#LogIn {
+    width: 100%;
+    max-width: 420px;
+}
+
+.input.box {
+    margin: 12px 0;
+}
+
+.input.box input {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    padding: 12px;
+    font: inherit;
+}
+
+#loginButton {
+    width: 100%;
+    min-height: 44px;
+    font: inherit;
+}

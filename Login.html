@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <link rel="shortcut icon" href="https://cdn.discordapp.com/attachments/1318607369168621638/1530004379317305354/projectsjlogo.red.png?ex=6a63ff1e&is=6a62ad9e&hm=3e1fb4847b3efa54b4faf7ad825447c313ea4bd19530197cbdbc96314fc4bcdf&" type="image">
+    <link rel="stylesheet" href="slider.css">
+     <link rel="stylesheet" href="styleLOGIN.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="button.css">
+    <link rel="stylesheet" href="departure.css">
+    <title>Project SJ</title>
+    <style>
+    html, body { margin: 0; padding: 0; }
+    body { font-family: 'DM Sans', sans-serif; background: #f4f4f4; color: #333; }
+    header {
+        position: relative;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 110px;
+        padding: 10px;
+        box-sizing: border-box;
+        background: #cf1e14;
+        color: #fff;
+        text-align: center;
+    }
+    header #site-logo {
+        width: clamp(64px, 8vw, 96px);
+        max-height: 90px;
+        height: auto;
+        object-fit: contain;
+        margin: 0;
+    }
+    @media (max-width: 600px) {
+        header { height: 80px; }
+        header #site-logo { max-height: 64px; }
+    }
+    #Warningbanner {background: #f1bb0a; color: #000000; padding: 20px 20px; text-decoration: none; transition: background 0.3s ease;}
+    nav a { color: #ffffff; margin-right: 12px; text-decoration: none; text-align: left; }
+    a:hover { text-decoration: underline; text-align: left; }
+    main { padding: 50px 50px; }
+    section { background: #fff; border-radius: 8px; box-shadow: 0 10px 10px rgba(0,0,0,0.1); margin-bottom: 16px; padding: 16px; }
+    footer { background: #222; color: #ccc; padding: 50px; text-align: center; }
+    </style>
+</head>
+<header>
+    <img id="site-logo" src="https://cdn.discordapp.com/attachments/1318607369168621638/1569442267427504230/Untitled_-_02_augusti_2025_kl._22.07.37-10.png?ex=6af4ca03&is=6af37883&hm=d467ddf152b5ec1d09ff5a763654842d6d59575619c27129f2d3d28ce1d0cd1d&" alt="Järnvägsnätet Logo" />
+    <nav style="position: absolute; left: 20px; top: 20px;">
+    <a href="Home.html" style="font-weight: bold;">Tillbaka</a>
+</nav>
+</header>
+
+<bodyLogin>
+    <div id="LogIn">
+        <div class="login-header">
+            <h2>Logga in</h2>
+        </div>
+        <div class="input box">
+            <input type="text" placeholder="Användarnamn" id="username" autocomplete="off">
+        </div>
+         <div class="input box">
+            <input type="password" placeholder="Lösenord" id="password" autocomplete="off">
+        </div>
+            <div class="input box">
+            <input type="code" placeholder="Tjänstekod" id="code" autocomplete="off">
+        </div>
+        <div class="input box">
+            <button id="loginButton">Logga in</button>
+    </div>
+</body>

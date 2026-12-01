@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <link rel="shortcut icon" href="https://cdn.discordapp.com/attachments/1318607369168621638/1530004379317305354/projectsjlogo.red.png?ex=6a63ff1e&is=6a62ad9e&hm=3e1fb4847b3efa54b4faf7ad825447c313ea4bd19530197cbdbc96314fc4bcdf&" type="image">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="departure.css">
+    <title>Project SJ</title>
+    <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { font-family: 'DM Sans', sans-serif; background: #f4f4f4; color: #333; }
+    header { background: #cf1e14; color: #fff; padding: 20px 20px; text-align: center; }
+    .hero-content { width: 100%; }
+    .hero-text { max-width: 900px; margin: 0 auto; text-align: center; }
+    #site-logo { display: block; width: clamp(80px, 18vw, 160px); max-width: 100%; height: auto; margin: 0 auto 18px; }
+    .hero-text h1 { line-height: 1.2; }
+    .hero-text p { margin: 10px auto 0; }
+    #sok-resa {
+        position: relative;
+        width: min(100%, 1920px);
+        aspect-ratio: 1920 / 400;
+        margin: 0 auto;
+        overflow: hidden;
+    }
+    #sok-resa[hidden] { display: none; }
+    #sok-resa img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center;
+        opacity: 0;
+        transition: opacity 400ms ease;
+    }
+    #sok-resa img.is-active { opacity: 1; }
+    #sok-resa .banner-search-button {
+        position: absolute;
+        z-index: 1;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: clamp(8px, 1.2vw, 14px) clamp(16px, 2.4vw, 28px);
+        border: none;
+        background: #fff;
+        color: #cf1e14;
+        font: inherit;
+        font-size: clamp(0.9rem, 2vw, 1.2rem);
+        font-weight: 700;
+        cursor: pointer;
+    }
+    #sok-resa .banner-search-button:hover { background: #f4f4f4; }
+    #sok-resa .banner-search-button:focus-visible { outline: 3px solid #222; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) {
+        #sok-resa img { transition: none; }
+    }
+    #Warningbanner {background: #f1bb0a; color: #000000; padding: 10px 20px; text-decoration: none; transition: background 0.3s ease;}
+    nav a { color: #ffffff; margin-right: 12px; text-decoration: none; text-align: left; }
+    a:hover { text-decoration: underline; text-align: left; }
+    main { padding: clamp(20px, 5vw, 50px); }
+    section { background: #fff; border-radius: 8px; box-shadow: 0 10px 10px rgba(0,0,0,0.1); margin-bottom: 16px; padding: 16px; }
+    footer { background: #222; color: #ccc; padding: clamp(20px, 5vw, 50px); text-align: center; }
+    @media (max-width: 600px) {
+        header { padding: 20px 16px; }
+        nav { flex-wrap: wrap; }
+        main { padding: 24px 16px; }
+        footer { padding: 24px 16px; }
+        footer nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+        footer nav a { margin: 0; }
+        #Warningbanner { line-height: 1.4; }
+    }
+    </style>
+</head>
+<body>
+    <div id="Warningbanner" style="display: flex; justify-content: center; align-items: center; background: #f1bb0a; color: #000000; padding: 10px 20px; text-decoration: none; transition: background 0.3s ease;">
+        <b style="text-align: center;">Just nu upplever vi störningar på plattformen.</b>
+    </div>
+    <header>
+    <div class="hero-content">
+        <div class="hero-text">
+      <nav style="display: flex; justify-content: center; align-items: left; margin-bottom: 20px; gap: 12px;">
+        <a href="/Pages/Ansökan.html">Nyheter</a>
+        <a href="#Våra-Tåg">Våra Tåg</a>
+        <a href="https://forms.gle/yeUmwpr8QEhaBTRF6" target="_blank">Ansökan</a>
+    </nav>
+   <img id="site-logo" src="https://cdn.discordapp.com/attachments/1318607369168621638/1529553564685304049/projectsjlogo.blank.png?ex=6af36043&is=6af20ec3&hm=f0009fcc5a26242a3cfb64b6bbe03f0a52abbafa8a278dd021b2574b69b648ed&
+   " alt="Project SJ Logo">
+    <div style="display: flex; justify-content: center; align-items: center; gap: 12px; margin-bottom: 8px;">
+        <h1 style="margin: 0; font-size: clamp(1.6rem, 5vw, 2.2rem);">Välkommen till Project SJs nya hemsida!</h1>
+            </div>
+            <p style="margin-top: 10px; max-width: 650px;">Vi är glada att presentera vår nya hemsida som är designad för att ge dig en bättre upplevelse och enkel åtkomst till information om våra tåg och tjänster. Utforska våra nyheter, lär dig mer om Project SJ och ansök om att bli en del av vårt team.</p>
+        </div>
+    </div>
+    </header>
+</div>
+<div>
+    <div id="sok-resa" role="region" aria-label="Project SJ banner" hidden>
+        <img src="https://cdn.discordapp.com/attachments/1318607369168621638/1577390723035303946/Untitled_-_01_december_2026_kl._19.09.06.png?ex=6b106316&is=6b0f1196&hm=976c9c81d3fb17e73143e08a790abe139757fe7c1d30989469b253449bc37e38&" alt="Train traveling through a scenic landscape" class="is-active">
+        <button type="button" style="border-radius: 50px; height: 50px; width: 200px;" class="banner-search-button">Sök Resa</button>
+    </div>
+</div>
+<div>
+    <main>
+      <div class="station-search-container">
+         <h1 style="text-align: center; margin-bottom: 0px; color: #000000;">Sök Avgångar</h1>
+         <p style="text-align: center; margin-bottom: 20px; color: #000000;">Trafikinformation uppdateras omgående.</p>
+    <input
+        type="text" 
+        id="stationSearch" 
+        placeholder="Sök station..."
+        autocomplete="off"
+    >
+
+    <div id="stationResults"></div>
+
+</div>
+      <div class="board">
+
+
+    <div class="header">
+
+       <h1 id="stationName">
+           
+       </h1>
+</div>
+<div id="stationResults"></div>
+
+        <div id="clock">
+        </div>
+    </div>
+    <div class="departure-table-container">
+    <table>
+        <thead>
+
+            <tr>
+
+                <th>Tåg</th>
+
+                <th>Destination</th>
+
+                <th>Avgång</th>
+
+                <th>Spår</th>
+
+                <th>Status</th>
+
+            </tr>
+        </thead>
+        <tbody id="departures">
+
+        </tbody>
+    </table>
+    </div>
+</div>
+<script src="script.js"></script>
+<script>
+(() => {
+    const banner = document.getElementById("sok-resa");
+    const images = Array.from(banner.querySelectorAll("img"));
+
+    if (images.length === 0) {
+        return;
+    }
+
+    let activeImage = 0;
+
+    const showImage = () => {
+        images.forEach((image, index) => {
+            const isActive = index === activeImage;
+            image.classList.toggle("is-active", isActive);
+            image.setAttribute("aria-hidden", String(!isActive));
+        });
+    };
+
+    showImage();
+    banner.hidden = false;
+
+    if (images.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        window.setInterval(() => {
+            activeImage = (activeImage + 1) % images.length;
+            showImage();
+        }, 5000);
+    }
+})();
+</script>
+      
+    </main>
+    <footer>
+        <nav>
+            <a href="#Om-Project-SJ">Om Project SJ</a>
+            <a href="#Kontakta-Oss">Kontakta Oss</a>
+            <a href="Login.html">Logga In</a>
+        </nav>
+        <p>2026 Project SJ</p>
+    </footer>
+</body>
+</html>
