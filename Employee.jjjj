@@ -1,0 +1,384 @@
+
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Personalportalen | Project SJ</title>
+
+    <link rel="stylesheet" href="styleEMPLOYEE.css">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+
+<body style="visibility: hidden;">
+
+    <!-- HEADER -->
+
+    <header class="portal-header">
+
+        <div class="brand">
+            PROJECT SJ
+        </div>
+
+        <div class="header-right">
+
+            <span class="portal-name">
+                Personalportalen
+            </span>
+
+            <button class="logout-button" id="logoutButton" type="button" disabled>
+                <i data-lucide="log-out"></i>
+                <span>Logga ut</span>
+            </button>
+
+        </div>
+
+    </header>
+
+
+    <div class="portal-layout">
+
+        <!-- SIDEBAR -->
+
+        <aside class="sidebar">
+
+            <div class="sidebar-title">
+                PERSONAL
+            </div>
+
+            <nav class="sidebar-navigation">
+
+                <a href="Employee.html" class="nav-item active">
+                    <i data-lucide="house"></i>
+                    <span>Översikt</span>
+                </a>
+
+                <button onclick="showPage('tjanstgoring')" class="nav-item" active>
+                    <i data-lucide="calendar-days"></i>
+                    <span>Tjänstgöring</span>
+                </button>
+
+                <button class="nav-item" active>
+                    <i data-lucide="train-front"></i>
+                    <span>Trafikläge</span>
+                </button>
+
+                <button class="nav-item" active>
+                    <i data-lucide="file-text"></i>
+                    <span>Dokument</span>
+                </button>
+
+                <button class="nav-item" active>
+                    <i data-lucide="megaphone"></i>
+                    <span>Meddelanden</span>
+                </button>
+
+                <button class="nav-item" active>
+                    <i data-lucide="user-round"></i>
+                    <span>Min profil</span>
+                </button>
+
+            </nav>
+
+            <div class="sidebar-footer">
+                Project SJ 2026
+                <br>
+                Personalportalen
+            </div>
+
+        </aside>
+
+
+        <!-- MAIN CONTENT -->
+
+        <main class="main-content">
+            <div id="Oversikt" class="page active"/>
+                <div class="breadcrumb">
+                Personalportalen / Översikt
+            </div>
+
+            <div class="welcome-section">
+
+                <h1 id="welcomeMessage">
+                    Välkommen!
+                </h1>
+
+                <p>
+                    Här hittar du information om din
+                    tjänstgöring och verksamheten.
+                </p>
+
+            </div>
+
+
+            <!-- OVERVIEW CARDS -->
+
+            <div class="overview-grid">
+
+                <div class="overview-card">
+
+                    <div class="card-icon red">
+                        <i data-lucide="calendar-days"></i>
+                    </div>
+
+                    <h3>Nästa tjänst</h3>
+
+                    <p id="nextService">
+                        Ingen planerad tjänst
+                    </p>
+
+                </div>
+
+
+                <div class="overview-card">
+
+                    <div class="card-icon green">
+                        <i data-lucide="user-check"></i>
+                    </div>
+
+                    <h3>Kontostatus</h3>
+
+                    <div class="account-status">
+                        <span class="status-dot"></span>
+                        <span id="accountStatus">Aktiv</span>
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <!-- INFORMATION -->
+
+            <section class="content-card">
+
+                <div class="section-header">
+
+                    <h2>Senaste informationen</h2>
+
+                    <i data-lucide="megaphone"></i>
+
+                </div>
+
+                <article class="announcement">
+
+                    <div class="announcement-date">
+                        1 december 2026
+                    </div>
+
+                    <h3>
+                        Välkommen till personalportalen
+                    </h3>
+
+                    <p>
+                        Här samlar vi viktig information för dig
+                        som medarbetare på Project SJ.
+                        Du kommer även att kunna hitta dokument,
+                        tjänstgöring och interna meddelanden.
+                    </p>
+
+                </article>
+
+            </section>
+
+
+            <!-- QUICK LINKS -->
+
+            <section class="content-card">
+
+                <div class="section-header">
+
+                    <h2>Genvägar</h2>
+
+                    <i data-lucide="layout-grid"></i>
+
+                </div>
+
+                <div class="quick-links">
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="book-open"></i>
+                        Personalhandbok
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="train-front"></i>
+                        Trafikläge
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="calendar-days"></i>
+                        Tjänstgöring
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="headset"></i>
+                        Personalstöd
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                </div>
+
+            </section>
+
+            <footer class="main-footer">
+                Project SJ – Intern personalportal
+            </footer>
+
+            <div id="tjanstgoring" class="page"/>
+                <div class="breadcrumb">
+                Personalportalen / Tjänstgöring
+            </div>
+
+            <div class="welcome-section">
+
+                <h1 id="welcomeMessage">
+                    Välkommen!
+                </h1>
+
+                <p>
+                    Här hittar du information om din
+                    tjänstgöring och verksamheten.
+                </p>
+
+            </div>
+
+
+            <!-- OVERVIEW CARDS -->
+
+            <div class="overview-grid">
+
+                <div class="overview-card">
+
+                    <div class="card-icon red">
+                        <i data-lucide="calendar-days"></i>
+                    </div>
+
+                    <h3>Nästa tjänst</h3>
+
+                    <p id="nextService">
+                        Ingen planerad tjänst
+                    </p>
+
+                </div>
+
+
+                <div class="overview-card">
+
+                    <div class="card-icon green">
+                        <i data-lucide="user-check"></i>
+                    </div>
+
+                    <h3>Kontostatus</h3>
+
+                    <div class="account-status">
+                        <span class="status-dot"></span>
+                        <span id="accountStatus">Aktiv</span>
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <!-- INFORMATION -->
+
+            <section class="content-card">
+
+                <div class="section-header">
+
+                    <h2>Senaste informationen</h2>
+
+                    <i data-lucide="megaphone"></i>
+
+                </div>
+
+                <article class="announcement">
+
+                    <div class="announcement-date">
+                        1 december 2026
+                    </div>
+
+                    <h3>
+                        Välkommen till personalportalen
+                    </h3>
+
+                    <p>
+                        Här samlar vi viktig information för dig
+                        som medarbetare på Project SJ.
+                        Du kommer även att kunna hitta dokument,
+                        tjänstgöring och interna meddelanden.
+                    </p>
+
+                </article>
+
+            </section>
+
+
+            <!-- QUICK LINKS -->
+
+            <section class="content-card">
+
+                <div class="section-header">
+
+                    <h2>Genvägar</h2>
+
+                    <i data-lucide="layout-grid"></i>
+
+                </div>
+
+                <div class="quick-links">
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="book-open"></i>
+                        Personalhandbok
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="train-front"></i>
+                        Trafikläge
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="calendar-days"></i>
+                        Tjänstgöring
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                    <button class="quick-link" disabled>
+                        <i data-lucide="headset"></i>
+                        Personalstöd
+                        <i class="arrow" data-lucide="chevron-right"></i>
+                    </button>
+
+                </div>
+
+            </section>
+
+            <footer class="main-footer">
+                Project SJ – Intern personalportal
+            </footer>
+
+        </main>
+
+    </div>
+
+        <script>
+        lucide.createIcons();
+    </script>
+
+    <script type="module" src="employee.js"></script>
+
+</body>
+</html>
