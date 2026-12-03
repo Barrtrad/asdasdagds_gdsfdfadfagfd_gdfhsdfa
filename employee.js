@@ -70,7 +70,7 @@ if (logoutButton) {
 
             await signOut(auth);
 
-            window.location.replace("Home.html");
+            window.location.replace("index.html");
 
         } catch (error) {
 
