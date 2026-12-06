@@ -8,6 +8,9 @@ import {
     browserSessionPersistence
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 
+
+// FIREBASE CONFIGURATION
+
 const firebaseConfig = {
     apiKey: "AIzaSyDUESL1e9ckwOf0CGWNndOE5DDmyFKu_3I",
     authDomain: "projectsj-fa663.firebaseapp.com",
@@ -17,10 +20,13 @@ const firebaseConfig = {
     appId: "1:586996179896:web:90a3d49b56765c44ae654d"
 };
 
-const API_URL = "https://script.google.com/macros/s/AKfycbx3jrtf-8eHD2EETf9j1-5fXMLgB9tDOhiec-dMe7jlExKKDPTpK7e2T3AtjQmxuI50IA/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxpO-JNiCblMe7N16cPYhnOG_cWm1hS4_hYcMFKQiLtakfGxfPXP_OJ2oTJRoX4yw31qQ/exec";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+
+
+// HTML ELEMENTS
 
 const username = document.getElementById("username");
 const password = document.getElementById("password");
@@ -28,94 +34,290 @@ const serviceCode = document.getElementById("serviceCode");
 const showPassword = document.getElementById("showPassword");
 const loginButton = document.getElementById("loginButton");
 
-if (password && showPassword) {
-    showPassword.addEventListener("change", function() {
-        password.type = this.checked ? "text" : "password";
-    });
+
+// SESSION MANAGEMENT
+
+function clearSession() {
+
+    sessionStorage.removeItem("verifiedUID");
+    sessionStorage.removeItem("railwaySession");
+    sessionStorage.removeItem("employeeRole");
+
 }
+
+
+// SHOW PASSWORD
+
+if (password && showPassword) {
+
+    showPassword.addEventListener("change", function () {
+
+        password.type = this.checked
+            ? "text"
+            : "password";
+
+    });
+
+}
+
+
+// VERIFY EMPLOYEE
+
+async function verifyEmployee(user, enteredServiceCode) {
+
+    const idToken = await user.getIdToken(true);
+
+    const response = await fetch(API_URL, {
+
+        method: "POST",
+
+        headers: {
+            "Content-Type": "text/plain;charset=utf-8"
+        },
+
+        body: JSON.stringify({
+
+            action: "Login",
+
+            idToken: idToken,
+
+            serviceCode: enteredServiceCode
+
+        })
+
+    });
+
+    if (!response.ok) {
+
+        throw new Error(
+            "Serverfel: HTTP " + response.status
+        );
+
+    }
+
+    const responseText = await response.text();
+
+    let result;
+
+    try {
+
+        result = JSON.parse(responseText);
+
+    } catch {
+
+        throw new Error(
+            "Apps Script returnerade ett ogiltigt svar."
+        );
+
+    }
+
+    console.log("API-svar:", {
+
+        success: result.success,
+
+        role: result.role,
+
+        hasSession: !!result.sessionID,
+
+        message: result.message
+
+    });
+
+    if (result.success !== true) {
+
+        throw new Error(
+            result.message ||
+            "Felaktig tjänstekod eller obehörigt konto."
+        );
+
+    }
+
+    if (
+        typeof result.sessionID !== "string" ||
+        !result.sessionID
+    ) {
+
+        throw new Error(
+            "Serversession saknas. Kontrollera att Apps Script har publicerats som en ny version."
+        );
+
+    }
+
+    if (
+        !["Employee", "Dispatcher", "Admin"]
+            .includes(result.role)
+    ) {
+
+        throw new Error(
+            "Servern returnerade en ogiltig behörighet."
+        );
+
+    }
+
+    return result;
+
+}
+
+
+// LOGIN
+
+let isLoggingIn = false;
 
 async function login(event) {
 
     event.preventDefault();
 
-    const enteredUsername = username.value.trim().toLowerCase();
-    const enteredPassword = password.value;
-    const enteredServiceCode = serviceCode.value.trim();
-
-    if (!enteredUsername || !enteredPassword || !enteredServiceCode) {
-        alert("Vänligen fyll i alla fält.");
+    if (isLoggingIn) {
         return;
     }
 
-    const email = enteredUsername + "@projectsj.invalid";
+    const enteredUsername =
+        username.value.trim().toLowerCase();
+
+    const enteredPassword =
+        password.value;
+
+    const enteredServiceCode =
+        serviceCode.value.trim();
+
+    if (
+        !enteredUsername ||
+        !enteredPassword ||
+        !enteredServiceCode
+    ) {
+
+        alert("Vänligen fyll i alla fält.");
+
+        return;
+
+    }
+
+    const email =
+        enteredUsername + "@projectsj.invalid";
+
+    isLoggingIn = true;
 
     loginButton.disabled = true;
     loginButton.textContent = "Kontrollerar...";
 
-    sessionStorage.removeItem("verifiedUID");
+    clearSession();
 
     try {
 
-        await setPersistence(auth, browserSessionPersistence);
+        // FIREBASE AUTHENTICATION
 
-        const credential = await signInWithEmailAndPassword(
+        await setPersistence(
             auth,
-            email,
-            enteredPassword
+            browserSessionPersistence
         );
 
+        const credential =
+            await signInWithEmailAndPassword(
+                auth,
+                email,
+                enteredPassword
+            );
+
         const user = credential.user;
-        const idToken = await user.getIdToken();
 
-        const response = await fetch(API_URL, {
-            method: "POST",
-            headers: {
-                "Content-Type": "text/plain;charset=utf-8"
-            },
-            body: JSON.stringify({
-                idToken: idToken,
-                serviceCode: enteredServiceCode
-            })
-        });
+        // EMPLOYEE VERIFICATION
 
-        if (!response.ok) {
-            throw new Error("Server connection failed.");
-        }
+        const result = await verifyEmployee(
+            user,
+            enteredServiceCode
+        );
 
-        const result = await response.json();
+        // SAVE SESSION
 
-        if (result.success !== true) {
+        sessionStorage.setItem(
+            "verifiedUID",
+            user.uid
+        );
 
-            await signOut(auth);
+        sessionStorage.setItem(
+            "railwaySession",
+            result.sessionID
+        );
 
-            alert("Felaktig tjänstekod eller obehörigt konto.");
-            return;
-        }
+        sessionStorage.setItem(
+            "employeeRole",
+            result.role
+        );
 
-        // Successful login
+        // SUCCESSFUL LOGIN
 
-        sessionStorage.setItem("verifiedUID", user.uid);
+        console.log("Inloggning lyckades.");
+        console.log("Behörighet:", result.role);
+
+        loginButton.textContent = "Loggar in...";
 
         window.location.replace("Employee.html");
 
     } catch (error) {
 
-        sessionStorage.removeItem("verifiedUID");
+        clearSession();
 
         await signOut(auth).catch(console.error);
 
         console.error("Login error:", error);
 
-        alert("Inloggningen misslyckades.");
+        let message = error.message;
+
+        switch (error.code) {
+
+            case "auth/invalid-credential":
+            case "auth/wrong-password":
+            case "auth/user-not-found":
+
+                message =
+                    "Felaktigt användarnamn eller lösenord.";
+
+                break;
+
+            case "auth/user-disabled":
+
+                message =
+                    "Ditt personalkonto är inaktiverat.";
+
+                break;
+
+            case "auth/too-many-requests":
+
+                message =
+                    "För många inloggningsförsök. Försök igen senare.";
+
+                break;
+
+            case "auth/network-request-failed":
+
+                message =
+                    "Kunde inte ansluta till Firebase.";
+
+                break;
+
+        }
+
+        alert(
+            "Inloggningen misslyckades:\n\n" +
+            message
+        );
 
     } finally {
+
+        isLoggingIn = false;
 
         loginButton.disabled = false;
         loginButton.textContent = "Logga in";
 
     }
+
 }
 
+
+// LOGIN BUTTON
+
 if (loginButton) {
+
     loginButton.addEventListener("click", login);
+
 }
