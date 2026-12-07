@@ -1,1251 +1,1058 @@
-import { getAuth } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { renderRailwayMap, trainInfo } from './railwayMap.js';
+
+import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-database.js";
+import { renderRailwayMap, zoomRailwayMap, trainInfo } from "./railwayMap.js";
 
 const auth = getAuth();
+const db = getDatabase(auth.app, "https://projectsj-fa663-default-rtdb.europe-west1.firebasedatabase.app");
+const API_URL = "https://script.google.com/macros/s/AKfycbz35fMsXncRuQwsyt5AF56q3RYgi9k6tCEki9lIvck_-mp6_oiY6yOIIm2aWBp0Voq4aA/exec";
 
-const API_URL = 'https://script.google.com/macros/s/AKfycbxpO-JNiCblMe7N16cPYhnOG_cWm1hS4_hYcMFKQiLtakfGxfPXP_OJ2oTJRoX4yw31qQ/exec';
+const ROLES = ["Employee", "Dispatcher", "Admin"];
+const HEARTBEAT_TIMEOUT = 60;
+const RECONNECT_DELAY = 5000;
+const REFRESH_INTERVAL = 60000;
+const COMMAND_TIMEOUT = 60000;
 
-let role = 'Employee';
-let busy = false;
-let refreshing = false;
-let valid = false;
+let role = "", start = "";
+let servers = {}, signals = {}, blocks = {}, switches = {};
+let selected = null;
+let valid = false, loading = false, sessionValid = false;
+let connected = false, received = false, lastUpdate = 0;
+let generation = 0, authGeneration = 0;
+let subscriptions = [], permissionSubscription = null;
+let reconnectTimer = null;
 
-let start = '';
-let end = '';
-let selectedSwitch = '';
+const pendingCommands = new Map();
+const commandListeners = new Map();
 
-let servers = {};
-let signals = {};
-let blocks = {};
-let switches = {};
-
-let generation = 0;
-let pendingRefresh = false;
-let renderedSignature = '';
-
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const canView = () => ROLES.includes(role);
+const canDispatch = () => ["Dispatcher", "Admin"].includes(role);
+const canOperateSwitch = () => canView();
 
 // API
 
 async function api(action, data = {}) {
-
     const user = auth.currentUser;
-    const sessionID = sessionStorage.getItem('railwaySession');
+    const sessionID = sessionStorage.getItem("railwaySession");
 
-    if (!user || !sessionID) {
-        throw new Error('Session saknas. Logga in igen.');
-    }
+    if (!user || !sessionID)
+        throw new Error("Session saknas. Logga in igen.");
 
     const response = await fetch(API_URL, {
-        method: 'POST',
-
-        headers: {
-            'Content-Type': 'text/plain;charset=utf-8'
-        },
-
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
-            ...data,
-            action,
+            ...data, action,
             idToken: await user.getIdToken(),
             sessionID
         }),
-
         signal: AbortSignal.timeout(30000)
     });
 
-    if (!response.ok) {
-        throw new Error('HTTP-fel: ' + response.status);
-    }
+    if (!response.ok)
+        throw new Error("HTTP-fel: " + response.status);
 
     const result = await response.json();
 
     if (result.success !== true) {
-        throw new Error(
-            result.message || 'Anropet misslyckades: ' + action
+        const error = new Error(
+            (result.message || "Anropet misslyckades.") +
+            " [" + action +
+            (result.version ? " | " + result.version : "") + "]"
         );
+        error.apiRejected = true;
+        throw error;
     }
 
     return result;
 }
 
-// NAVIGATION
+// NAVIGATION OCH GRÄNSSNITT
 
-const nav = document.createElement('button');
+const nav = document.createElement("button");
+nav.type = "button";
+nav.className = "nav-item";
+nav.setAttribute("onclick", "showPage('stallverk')");
+nav.innerHTML = `<i data-lucide="waypoints"></i><span>Ställverk</span>`;
+document.querySelector(".sidebar-navigation").append(nav);
 
-nav.type = 'button';
-nav.className = 'nav-item';
-
-nav.setAttribute(
-    'onclick',
-    "showPage('stallverk')"
-);
-
-nav.innerHTML = `
-    <i data-lucide="waypoints"></i>
-    <span>Ställverk</span>
-`;
-
-document.querySelector('.sidebar-navigation').append(nav);
-
-// PAGE
-
-const page = document.createElement('div');
-
-page.id = 'stallverk';
-page.className = 'page';
+const page = document.createElement("div");
+page.id = "stallverk";
+page.className = "page";
 
 page.innerHTML = `
-    <div class="breadcrumb">
-        Personalportalen / Ställverk
-    </div>
-
-    <div class="welcome-section">
-        <h1>Ställverk</h1>
-        <p>Övervakning och trafikledning av järnvägsnätet.</p>
-    </div>
-
-    <div class="railway-panel">
-
-        <div class="railway-header">
-            <div>
-                <h2>TRAFIKLEDNING</h2>
-                <span id="railwayRole">Behörighet: —</span>
-            </div>
-
+<div class="railway-panel" id="railwayPanel">
+    <header class="railway-header">
+        <div class="railway-brand">
+            PROJECT SJ <span>TRAFIKLEDNING</span>
+        </div>
+        <div class="railway-header-right">
+            <span id="railwayRole">—</span>
             <span id="railwayConnection">Ej ansluten</span>
         </div>
+    </header>
 
-        <div class="railway-toolbar">
-
-            <label class="railway-field">
-                Server
-                <select id="railwayServer"></select>
-            </label>
-
-            <label class="railway-field">
-                Trafikledningsområde
-                <select id="railwaySection"></select>
-            </label>
-
-            <button id="railwayRefresh">
-                Uppdatera
-            </button>
-
-        </div>
-
-        <div class="railway-workspace">
-
-            <div id="railwayMap" class="railway-map"></div>
-
-            <div class="railway-legend">
-                <span><i class="legend-free"></i> Fritt</span>
-                <span><i class="legend-unknown"></i> Okänt / ej valt växelläge</span>
-                <span><i class="legend-reserved"></i> Reserverat / låst</span>
-                <span><i class="legend-occupied"></i> Belagt</span>
-                <span><i class="legend-local"></i> Lokalfrigivet</span>
-            </div>
-
-            <div id="railwaySwitchPanel"
-                 class="railway-switch-panel"
-                 hidden>
-
-                <div class="railway-switch-header">
-
-                    <div>
-                        <small>VÄXELMANÖVRERING</small>
-                        <h3 id="railwaySwitchName">—</h3>
-                    </div>
-
-                    <button id="railwayCloseSwitch">
-                        Stäng
-                    </button>
-
-                </div>
-
-                <div class="railway-switch-information">
-
-                    <div>
-                        <small>Växelläge</small>
-                        <strong id="railwaySwitchPosition">—</strong>
-                    </div>
-
-                    <div>
-                        <small>Status</small>
-                        <strong id="railwaySwitchStatus">—</strong>
-                    </div>
-
-                    <div>
-                        <small>Manövrering</small>
-                        <strong id="railwaySwitchControl">—</strong>
-                    </div>
-
-                </div>
-
-                <div class="railway-switch-actions">
-
-                    <button id="railwaySwitchStraight">
-                        Rakläge
-                    </button>
-
-                    <button id="railwaySwitchDiverging">
-                        Sidoläge
-                    </button>
-
-                    <button id="railwaySwitchLocal">
-                        Lokalfrigivning
-                    </button>
-
-                </div>
-
-                <div id="railwaySwitchReason"
-                     class="railway-switch-reason">
-                </div>
-
-            </div>
-
-            <h3>Signaler</h3>
-            <div id="railwaySignals" class="railway-signals"></div>
-
-            <h3>Växlar</h3>
-            <div id="railwaySwitches" class="railway-switches"></div>
-
-            <h3>Spårblock</h3>
-            <div id="railwayBlocks" class="railway-blocks"></div>
-
-        </div>
-
-        <div class="railway-controls">
-
-            <label class="railway-field">
-                Startsignal
-                <input id="railwayStart" readonly>
-            </label>
-
-            <label class="railway-field">
-                Slutsignal
-                <input id="railwayEnd" readonly>
-            </label>
-
-            <button id="railwaySetRoute" disabled>
-                Lägg tågväg
-            </button>
-
-            <button id="railwayClearSelection">
-                Rensa val
-            </button>
-
-        </div>
-
-        <div class="railway-controls">
-
-            <label class="railway-field">
-                Aktiv tågväg
-                <select id="railwayRouteID"></select>
-            </label>
-
-            <button id="railwayCancelRoute" disabled>
-                Annullera tågväg
-            </button>
-
-        </div>
-
-        <div id="railwayMessage" role="status">
-            Välj en server för att börja.
-        </div>
-
+    <div class="railway-toolbar">
+        <label>Spelserver
+            <select id="railwayServer"></select>
+        </label>
+        <label>Trafikledningsområde
+            <select id="railwaySection"></select>
+        </label>
+        <div class="railway-spacer"></div>
+        <button id="railwayRefresh">Anslut</button>
+        <button id="railwayZoomOut">−</button>
+        <button id="railwayZoomIn">+</button>
+        <button id="railwayOverview">Översikt</button>
+        <button id="railwayFullscreen">Helskärm</button>
     </div>
-`;
 
-document.querySelector('.main-content').append(page);
+    <div id="railwayMap" class="railway-map"></div>
 
+    <div class="railway-commandbar">
+        <div id="railwaySelection">Välj ett objekt i spårplanen</div>
+        <div class="railway-spacer"></div>
+        <span id="railwayPending"></span>
+        <button id="railwayStraight" hidden>Rakläge</button>
+        <button id="railwayDiverging" hidden>Sidoläge</button>
+        <button id="railwayLocal" hidden>Lokalfrigiv</button>
+        <button id="railwayCancel" hidden>Återta tågväg</button>
+        <button id="railwayClear" hidden>Avbryt val</button>
+    </div>
+
+    <div id="railwayDetails" class="railway-details" hidden></div>
+
+    <div class="railway-legend">
+        <span><i class="legend-free"></i> Fritt</span>
+        <span><i class="legend-reserved"></i> Låst</span>
+        <span><i class="legend-occupied"></i> Belagt</span>
+        <span><i class="legend-local"></i> Lokalfrigivet</span>
+        <span><b class="legend-manual">M</b> Manuell styrning</span>
+        <span><i class="legend-unknown"></i> Okänt / ej valt</span>
+    </div>
+
+    <div class="railway-log-header">HÄNDELSELOGG</div>
+    <div id="railwayLog" class="railway-log" role="log"></div>
+</div>`;
+
+document.querySelector(".main-content").append(page);
 window.lucide?.createIcons();
 
-const get = id =>
-    document.getElementById('railway' + id);
+const get = id => document.getElementById("railway" + id);
+const server = get("Server");
+const section = get("Section");
 
-const server = get('Server');
-const section = get('Section');
-const route = get('RouteID');
+// HJÄLPFUNKTIONER
 
-const canDispatch = () =>
-    ['Admin', 'Dispatcher'].includes(role);
+function log(message, error = false) {
+    const row = document.createElement("div");
+    row.className = error ? "railway-log-error" : "";
+    row.textContent = new Date().toLocaleTimeString("sv-SE") + "   " + message;
+    get("Log").prepend(row);
 
-// HELPERS
-
-function message(text, error = false) {
-
-    get('Message').textContent = text;
-
-    get('Message').style.color =
-        error ? '#ff7777' : '#c5cbd3';
+    while (get("Log").children.length > 50)
+        get("Log").lastElementChild.remove();
 }
 
-function options(select, values) {
-
-    const old = select.value;
-
-    const current = Array.from(
-        select.options,
-        o => o.value
-    );
-
-    if (
-        JSON.stringify(current) === JSON.stringify(values)
-    ) {
-        return;
-    }
-
-    select.replaceChildren();
+function options(element, values, names = {}) {
+    const previous = element.value;
+    element.replaceChildren();
 
     for (const value of values) {
-
-        const option = document.createElement('option');
-
+        const option = document.createElement("option");
         option.value = value;
-        option.textContent = value || 'Välj tågväg';
-
-        select.append(option);
+        option.textContent = names[value] || value;
+        element.append(option);
     }
 
-    if (values.includes(old)) {
-        select.value = old;
-    }
+    if (values.includes(previous)) element.value = previous;
 }
 
-function switchLocked(sw) {
-    return sw.Locked === true || !!sw.RouteID;
+function updateSections() {
+    options(section, ["ALL", ...(servers[server.value]?.Sections || [])],
+        { ALL: "Hela spårnätet" });
 }
 
-function switchAvailable(sw) {
-    return !!sw && typeof sw.Position === 'boolean';
+function objectKey(type, id, serverID = server.value) {
+    return `${serverID}:${type}:${id}`;
 }
 
-function switchStatus(sw) {
-
-    if (!switchAvailable(sw)) return 'Okänd';
-
-    if (sw.Occupied === true) return 'Belagd';
-
-    if (switchLocked(sw)) return 'Låst';
-
-    if (sw.LocalControl === true) return 'Lokalfrigiven';
-
-    return 'Fri';
+function isPending(type, id) {
+    const key = objectKey(type, id);
+    return [...pendingCommands.values()].some(p => p.keys.includes(key));
 }
 
-function switchClass(sw) {
+function commandKeys(action, data, serverID) {
+    const keys = [];
+    const add = (type, id) => keys.push(objectKey(type, id, serverID));
 
-    if (!switchAvailable(sw)) return 'unknown';
-
-    if (sw.Occupied === true) return 'occupied';
-
-    if (switchLocked(sw)) return 'reserved';
-
-    if (sw.LocalControl === true) return 'local';
-
-    return 'free';
-}
-
-// CONTROLS
-
-function controls() {
-
-    server.disabled = busy;
-    section.disabled = busy;
-
-    get('Refresh').disabled = busy;
-
-    get('SetRoute').disabled =
-        busy ||
-        !valid ||
-        !canDispatch() ||
-        !start ||
-        !end ||
-        start === end;
-
-    get('CancelRoute').disabled =
-        busy ||
-        !valid ||
-        !canDispatch() ||
-        !route.value;
-
-    get('ClearSelection').disabled = busy;
-
-    updateSwitchPanel();
-}
-
-// SWITCH PANEL
-
-function selectSwitch(id) {
-
-    if (!valid || !Object.hasOwn(switches, id)) {
-        return;
+    if (action === "SetRoute") {
+        add("signal", data.startSignal);
+        add("signal", data.endSignal);
     }
 
-    selectedSwitch = id;
+    if (data.signalID) add("signal", data.signalID);
+    if (data.blockID) add("block", data.blockID);
+    if (data.switchID) add("switch", data.switchID);
 
-    selection();
-}
+    if (data.routeID) {
+        add("route", data.routeID);
 
-function closeSwitch() {
-
-    selectedSwitch = '';
-
-    selection();
-}
-
-function updateSwitchPanel() {
-
-    const panel = get('SwitchPanel');
-
-    const sw = selectedSwitch
-        ? switches[selectedSwitch]
-        : null;
-
-    panel.hidden = !valid || !sw;
-
-    if (panel.hidden) {
-        return;
+        for (const [type, objects] of [
+            ["signal", signals], ["block", blocks], ["switch", switches]
+        ]) {
+            for (const [id, object] of Object.entries(objects)) {
+                if (object.RouteID === data.routeID) add(type, id);
+            }
+        }
     }
 
-    const available = switchAvailable(sw);
-    const locked = switchLocked(sw);
-
-    // Saknad beläggningsinformation blockerar manöver.
-
-    const occupied = sw.Occupied !== false;
-
-    const local = sw.LocalControl === true;
-
-    const position = sw.Position === true;
-
-    const blocked =
-        busy ||
-        !valid ||
-        !available ||
-        !canDispatch() ||
-        locked ||
-        occupied;
-
-    get('SwitchName').textContent = selectedSwitch;
-
-    get('SwitchPosition').textContent =
-        available
-            ? position ? 'Sidoläge' : 'Rakläge'
-            : 'Okänd';
-
-    get('SwitchStatus').textContent = switchStatus(sw);
-
-    get('SwitchStatus').className =
-        'switch-text-' + switchClass(sw);
-
-    get('SwitchControl').textContent =
-        local ? 'Lokal' : 'Central';
-
-    const straight = get('SwitchStraight');
-    const diverging = get('SwitchDiverging');
-    const localButton = get('SwitchLocal');
-
-    straight.classList.toggle(
-        'active-position',
-        available && !position
-    );
-
-    diverging.classList.toggle(
-        'active-position',
-        available && position
-    );
-
-    straight.disabled =
-        blocked || local || !position;
-
-    diverging.disabled =
-        blocked || local || position;
-
-    localButton.hidden = sw.LocalAvailable !== true;
-
-    localButton.disabled =
-        blocked || sw.LocalAvailable !== true;
-
-    localButton.textContent =
-        local
-            ? 'Återta central manövrering'
-            : 'Lokalfrigivning';
-
-    localButton.classList.toggle(
-        'local-active',
-        local
-    );
-
-    let reason = 'Växeln kan manövreras centralt.';
-
-    if (!available) {
-        reason = 'Växelläget är okänt.';
-    } else if (!canDispatch()) {
-        reason = 'Du saknar manöverbehörighet.';
-    } else if (busy) {
-        reason = 'Väntar på svar från Roblox...';
-    } else if (occupied) {
-        reason = 'Växelblocket är belagt eller har okänd status.';
-    } else if (locked) {
-        reason = 'Växeln är låst av en tågväg.';
-    } else if (local) {
-        reason = 'Växeln är frigiven för lokal manövrering.';
-    }
-
-    get('SwitchReason').textContent = reason;
-}
-
-// SELECTION
-
-function selection() {
-
-    get('Start').value = start;
-    get('End').value = end;
-
-    get('Signals').querySelectorAll('button')
-        .forEach(button => {
-
-            button.classList.toggle(
-                'selected',
-                [start, end].includes(button.dataset.id)
-            );
-        });
-
-    get('Switches').querySelectorAll('button')
-        .forEach(button => {
-
-            button.classList.toggle(
-                'selected',
-                button.dataset.id === selectedSwitch
-            );
-        });
-
-    renderRailwayMap(
-        get('Map'),
-        section.value,
-        signals,
-        blocks,
-        start,
-        end,
-        selectSignal,
-        valid,
-        canDispatch() && !busy,
-        switches,
-        selectedSwitch,
-        selectSwitch
-    );
-
-    controls();
-}
-
-function selectSignal(id) {
-
-    if (
-        !valid ||
-        busy ||
-        !canDispatch() ||
-        !Object.hasOwn(signals, id)
-    ) {
-        return;
-    }
-
-    if (!start || end) {
-
-        start = id;
-        end = '';
-
-    } else if (start !== id) {
-
-        end = id;
-
-    }
-
-    selection();
+    return [...new Set(keys)];
 }
 
 function clearSelection() {
-
-    start = '';
-    end = '';
-
-    selection();
+    selected = null;
+    start = "";
+    render();
 }
 
-function connection() {
+const switchLocked = sw => sw?.Locked === true || !!sw?.RouteID;
 
-    get('Connection').textContent =
-        valid ? '● Ansluten' : '● Ej ansluten';
-
-    get('Connection').style.color =
-        valid ? '#65d88b' : '#ff7777';
+function switchKnown(sw) {
+    return ["Position", "Occupied", "LocalControl", "Locked"]
+        .every(key => typeof sw?.[key] === "boolean");
 }
 
-// DATA SIGNATURE
-
-function signature() {
-
-    return JSON.stringify(
-        [
-            valid,
-            server.value,
-            section.value,
-            role,
-            busy,
-            signals,
-            blocks,
-            switches
-        ],
-
-        (_, value) =>
-            value &&
-            typeof value === 'object' &&
-            !Array.isArray(value)
-
-                ? Object.fromEntries(
-                    Object.keys(value)
-                        .sort()
-                        .map(key => [key, value[key]])
-                )
-
-                : value
-    );
+function switchFree(sw) {
+    return switchKnown(sw) && !sw.Occupied &&
+        sw.ActualOccupied !== true && !switchLocked(sw);
 }
 
-// RENDER
+function selectedData() {
+    if (!selected) return null;
+    return { signal: signals, switch: switches, block: blocks }
+        [selected.type]?.[selected.id] || null;
+}
+
+function addDetail(message, className = "") {
+    const details = get("Details");
+    const row = document.createElement("div");
+    row.className = className;
+    row.textContent = message;
+    details.hidden = false;
+    details.append(row);
+}
+
+// SIGNALBESKED
+
+const aspectNames = {
+    Stop: "Stopp",
+    Kor: "Kör",
+    Kor80: "Kör 80",
+    Kor40: "Kör 40",
+    Kor80VantaStopp: "Kör 80, vänta stopp",
+    Kor80VantaKor40: "Kör 80, vänta kör 40",
+    Kor80VantaKor80: "Kör 80, vänta kör 80",
+    Kor40KortVag: "Kör 40, kort väg",
+    VantaStopp: "Vänta stopp",
+    VantaKor40: "Vänta kör 40",
+    VantaKor80: "Vänta kör 80",
+    DvargStopp: "Stopp",
+    RorelseTillatenFriVag: "Rörelse tillåten, fri väg",
+    RorelseTillatenHinder: "Rörelse tillåten, hinder finns",
+    RorelseTillatenKontrolleraVaxlar: "Rörelse tillåten, kontrollera växlar",
+    Dark: "Släckt"
+};
+
+// MANÖVERPANEL
+
+function renderControls() {
+    const data = selectedData();
+    const pending = selected && isPending(selected.type, selected.id);
+    const allowed = valid && !pending;
+
+    get("Role").textContent = role || "—";
+    get("Connection").textContent = valid ? "● Ansluten" :
+        sessionValid && server.value ? "● Återansluter..." : "● Ej ansluten";
+
+    get("Connection").classList.toggle("online", valid);
+    server.disabled = false;
+    section.disabled = false;
+    get("Refresh").disabled = loading;
+
+    const count = [...pendingCommands.values()]
+        .filter(p => p.serverID === server.value).length;
+
+    get("Pending").textContent = count ? `${count} pågående manövrer` : "";
+
+    for (const id of ["Straight", "Diverging", "Local", "Cancel", "Clear"]) {
+        get(id).hidden = true;
+        get(id).disabled = true;
+    }
+
+    get("Details").hidden = true;
+    get("Details").replaceChildren();
+
+    let description = !valid ? "Ingen aktuell data – manövrering spärrad" :
+        start ? "Startsignal vald – välj målsignal" :
+        "Välj ett objekt i spårplanen";
+
+    if (selected && data && valid) {
+        get("Clear").hidden = false;
+        get("Clear").disabled = false;
+
+        if (selected.type === "switch") {
+            description = !switchKnown(data) ? "Växel · Okänd status" :
+                "Växel · " + (data.Position ? "Sidoläge" : "Rakläge");
+
+            if (data.Occupied) description += " · Belagd";
+            else if (switchLocked(data)) description += " · Låst";
+            else if (data.LocalControl) description += " · Lokalfrigiven";
+
+            const move = allowed && canOperateSwitch() &&
+                switchFree(data) && data.LocalControl === false;
+
+            for (const [id, position] of [["Straight", false], ["Diverging", true]]) {
+                get(id).hidden = false;
+                get(id).disabled = !move || data.Position === position;
+                get(id).classList.toggle("active-position", data.Position === position);
+            }
+
+            get("Local").hidden = !canDispatch() || data.LocalAvailable !== true;
+            get("Local").disabled = !allowed || !canDispatch() ||
+                !switchFree(data) || data.LocalAvailable !== true;
+            get("Local").textContent = data.LocalControl ?
+                "Återta central" : "Lokalfrigiv";
+        }
+
+        if (selected.type === "signal" && !start) {
+            description = "Signal · " +
+                (aspectNames[data.Aspect] || data.Aspect || "Okänd");
+        }
+
+        if (selected.type === "block") {
+            description = "Spårledning · " +
+                (data.Occupied === true ? "Belagd" :
+                data.Occupied !== false ? "Okänd" :
+                data.RouteID ? "Låst" : "Fri");
+
+            for (const train of trainInfo(data)) {
+                addDetail("Tåg " + (train.TrainNumber || "Okänt") +
+                    (train.Destination ? " → " + train.Destination : ""));
+            }
+        }
+
+        if (data.RouteID && canDispatch()) {
+            get("Cancel").hidden = false;
+            get("Cancel").disabled = !allowed || isPending("route", data.RouteID);
+        }
+
+        if (pending) description += " · Manöver pågår";
+
+        if (data.Manual === true) {
+            description += " · MANUELL";
+
+            addDetail(selected.type === "signal" ?
+                "Manuellt signalbesked: " +
+                (aspectNames[data.ManualAspect] || data.ManualAspect) :
+                "Manuell blockstatus: " +
+                (data.ManualOccupied === "Clear" ? "Tvångsfrigjort" : "Tvångsbelagt"),
+                "railway-manual-text");
+
+            if (selected.type === "block") {
+                addDetail("Faktisk beläggning: " +
+                    (data.ActualOccupied === true ? "Belagt" :
+                    data.ActualOccupied === false ? "Fritt" : "Okänd"));
+            }
+        }
+    }
+
+    get("Selection").textContent = description;
+}
+
+// HÖGERKLICKSMENY
+
+const contextMenu = document.createElement("div");
+contextMenu.className = "railway-context-menu";
+contextMenu.hidden = true;
+get("Panel").append(contextMenu);
+
+function closeContextMenu() {
+    contextMenu.hidden = true;
+}
+
+function supportedAspects(data) {
+    try {
+        const aspects = typeof data.SupportedAspects === "string" ?
+            JSON.parse(data.SupportedAspects) : data.SupportedAspects;
+
+        return Array.isArray(aspects) ?
+            aspects.filter(v => typeof v === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
+function openContextMenu(event, type, id) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeContextMenu();
+
+    if (!valid || !canDispatch() ||
+        !["signal", "block"].includes(type) || isPending(type, id)) return;
+
+    const data = (type === "signal" ? signals : blocks)[id];
+    if (!data || data.ManualAvailable !== true) return;
+
+    const serverID = server.value;
+    selected = { type, id };
+    start = "";
+    render();
+    contextMenu.replaceChildren();
+
+    function line(cls, value) {
+        const element = document.createElement("div");
+        element.className = cls;
+        element.textContent = value;
+        contextMenu.append(element);
+    }
+
+    function item(label, action, payload = {}, active = false,
+                  disabled = false, danger = false) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "railway-context-item";
+        button.textContent = (active ? "✓  " : "") + label;
+        button.disabled = disabled;
+        button.classList.toggle("manual-active", active);
+        button.classList.toggle("manual-danger", danger);
+
+        button.onclick = () => {
+            closeContextMenu();
+
+            if (!valid || !canDispatch() ||
+                server.value !== serverID || isPending(type, id)) return;
+
+            const latest = (type === "signal" ? signals : blocks)[id];
+            if (!latest || latest.ManualAvailable !== true) return;
+
+            if (action === "SetSignalAspect" &&
+                !supportedAspects(latest).includes(payload.aspect)) return;
+
+            if (action === "ClearBlock" && type !== "block") return;
+
+            command(action, {
+                ...(type === "signal" ? { signalID: id } : { blockID: id }),
+                ...payload
+            });
+        };
+
+        contextMenu.append(button);
+    }
+
+    line("railway-context-title", type === "signal" ?
+        "SIGNALMANÖVRERING" : "BLOCKMANÖVRERING");
+
+    line("railway-context-status", data.Manual ?
+        "● Manuell styrning" : "Automatisk styrning");
+
+    line("railway-context-divider", "");
+
+    if (type === "signal") {
+        for (const aspect of supportedAspects(data)) {
+            item(aspectNames[aspect] || aspect, "SetSignalAspect",
+                { aspect }, data.ManualAspect === aspect);
+        }
+
+        line("railway-context-divider", "");
+        item("Återställ signalautomatik", "ResetSignalAspect", {}, false, !data.Manual);
+    } else {
+        item("Tvångsbelägg", "SetBlockOccupied",
+            { occupied: true }, data.ManualOccupied === "Occupied");
+
+        item("Tvångsfrigör", "SetBlockOccupied",
+            { occupied: false }, data.ManualOccupied === "Clear",
+            false, data.ActualOccupied === true);
+
+        line("railway-context-divider", "");
+        item("Rensa tågnummer", "ClearBlock", {}, false, false, true);
+        item("Återställ blockautomatik", "ResetBlockOccupied", {}, false, !data.Manual);
+
+        if (data.ActualOccupied === true)
+            line("railway-context-warning", "Tåg befinner sig i blocket.");
+    }
+
+    contextMenu.hidden = false;
+
+    const panel = get("Panel");
+    const rect = panel.getBoundingClientRect();
+
+    contextMenu.style.left = Math.max(0, Math.min(
+        event.clientX - rect.left,
+        panel.clientWidth - contextMenu.offsetWidth - 8
+    )) + "px";
+
+    contextMenu.style.top = Math.max(0, Math.min(
+        event.clientY - rect.top,
+        panel.clientHeight - contextMenu.offsetHeight - 8
+    )) + "px";
+}
+
+document.addEventListener("pointerdown", event => {
+    if (!contextMenu.contains(event.target)) closeContextMenu();
+});
+
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeContextMenu();
+});
+
+document.addEventListener("fullscreenchange", closeContextMenu);
+window.addEventListener("resize", closeContextMenu);
+get("Map").addEventListener("scroll", closeContextMenu);
+
+// SPÅRPLAN
 
 function render() {
+    if (!valid || !canDispatch()) closeContextMenu();
 
-    const currentSignature = signature();
-
-    // Behåll listorna om informationen inte har ändrats.
-
-    if (currentSignature === renderedSignature) {
-
-        connection();
-        selection();
-
-        return;
-    }
-
-    renderedSignature = currentSignature;
-
-    const sc = get('Signals');
-    const bc = get('Blocks');
-    const wc = get('Switches');
-
-    sc.replaceChildren();
-    bc.replaceChildren();
-    wc.replaceChildren();
-
-    if (!valid) {
-
-        sc.textContent = 'Ingen aktuell data';
-        bc.textContent = 'Ingen aktuell data';
-        wc.textContent = 'Ingen aktuell data';
-
-        options(route, ['']);
-
-        connection();
-        selection();
-
-        return;
-    }
-
-    // SIGNALS
-
-    for (const [id, signal] of Object.entries(signals)) {
-
-        const button = document.createElement('button');
-
-        button.type = 'button';
-        button.className = 'railway-signal';
-        button.dataset.id = id;
-
-        button.disabled = !canDispatch() || busy;
-
-        const lamp = document.createElement('span');
-
-        lamp.className = 'railway-lamp ' + (
-            signal.Aspect === 'Stop'
-                ? 'stop'
-                : signal.Aspect?.startsWith('Kor')
-                    ? 'proceed'
-                    : ''
-        );
-
-        const name = document.createElement('strong');
-        name.textContent = id;
-
-        const aspect = document.createElement('small');
-        aspect.textContent = signal.Aspect || 'Okänd';
-
-        button.append(lamp, name, aspect);
-
-        button.onclick = () => selectSignal(id);
-
-        sc.append(button);
-    }
-
-    // SWITCHES
-
-    for (const [id, sw] of Object.entries(switches)) {
-
-        const button = document.createElement('button');
-
-        button.type = 'button';
-        button.dataset.id = id;
-
-        button.className =
-            'railway-switch-card ' + switchClass(sw);
-
-        const indicator = document.createElement('span');
-
-        indicator.className = 'railway-switch-indicator';
-
-        indicator.textContent =
-            !switchAvailable(sw)
-                ? '?'
-                : sw.Position ? '↗' : '→';
-
-        const name = document.createElement('strong');
-        name.textContent = id;
-
-        const position = document.createElement('small');
-
-        position.textContent =
-            !switchAvailable(sw)
-                ? 'Okänd'
-                : sw.Position ? 'Sidoläge' : 'Rakläge';
-
-        const status = document.createElement('small');
-
-        status.textContent = switchStatus(sw);
-
-        button.append(
-            indicator,
-            name,
-            position,
-            status
-        );
-
-        button.onclick = () => selectSwitch(id);
-
-        wc.append(button);
-    }
-
-    // BLOCKS
-
-    for (const [id, block] of Object.entries(blocks)) {
-
-        const element = document.createElement('div');
-
-        element.className = 'railway-block ' + (
-            block.Occupied
-                ? 'occupied'
-                : block.RouteID
-                    ? 'reserved'
-                    : 'free'
-        );
-
-        const name = document.createElement('strong');
-        name.textContent = id;
-
-        const status = document.createElement('small');
-
-        status.textContent =
-            block.Occupied
-                ? 'Belagt'
-                : block.RouteID
-                    ? 'Reserverat'
-                    : 'Fritt';
-
-        element.append(name, status);
-
-        for (const train of trainInfo(block)) {
-
-            const info = document.createElement('div');
-
-            info.className = 'railway-train';
-
-            info.textContent =
-                'Tåg ' +
-                (train.TrainNumber || 'Okänt') +
-                (train.Destination
-                    ? ' → ' + train.Destination
-                    : '');
-
-            element.append(info);
+    renderRailwayMap(get("Map"), {
+        section: "ALL",
+        serverID: server.value,
+        signals, blocks, switches,
+        selected, start, valid,
+        callbacks: {
+            signal: selectSignal,
+            switch: id => selectObject("switch", id),
+            block: id => selectObject("block", id),
+            signalContext: (event, id) => openContextMenu(event, "signal", id),
+            blockContext: (event, id) => openContextMenu(event, "block", id)
         }
+    });
 
-        bc.append(element);
-    }
-
-    if (!sc.children.length) {
-        sc.textContent = 'Inga signaler';
-    }
-
-    if (!bc.children.length) {
-        bc.textContent = 'Inga block';
-    }
-
-    if (!wc.children.length) {
-        wc.textContent = 'Inga växlar';
-    }
-
-    options(route, [
-        '',
-        ...new Set(
-            [
-                ...Object.values(signals),
-                ...Object.values(blocks),
-                ...Object.values(switches)
-            ]
-                .map(item => item.RouteID)
-                .filter(Boolean)
-        )
-    ]);
-
-    connection();
-    selection();
+    renderControls();
 }
 
-// INVALIDATE
-
-function invalidate() {
-
-    valid = false;
-
-    signals = {};
-    blocks = {};
-    switches = {};
-
+function selectObject(type, id) {
+    if (!valid) return;
+    selected = { type, id };
+    start = "";
     render();
 }
 
-function sections() {
+function selectSignal(id) {
+    if (!valid || !signals[id]) return;
 
-    options(
-        section,
-        servers[server.value]?.Sections || []
-    );
+    selected = { type: "signal", id };
+
+    if (!canDispatch() || isPending("signal", id)) {
+        start = "";
+        return render();
+    }
+
+    if (signals[id].RouteID && !start) return render();
+
+    if (!start) {
+        start = id;
+        return render();
+    }
+
+    if (start === id) return clearSelection();
+
+    const from = start;
+    start = "";
+
+    command("SetRoute", { startSignal: from, endSignal: id });
+    render();
 }
 
-// LOAD DATA
+// REALTIDSANSLUTNING
 
-async function loadData(epoch = generation) {
-
-    const serverID = server.value;
-    const area = section.value;
-
-    if (!serverID || !area) {
-
-        invalidate();
-
-        message('Inga aktiva servrar eller områden.');
-
-        return;
-    }
-
-    const result = await api('GetRailwayData', {
-        serverID,
-        section: area
-    });
-
-    if (epoch !== generation) {
-        return;
-    }
-
-    signals = Object.fromEntries(
-        Object.entries(result.data?.Signals || {})
-            .map(([id, signal]) => [
-                signal.SignalID || id,
-                signal
-            ])
-    );
-
-    blocks = result.data?.Blocks || {};
-
-    switches = Object.fromEntries(
-        Object.entries(result.data?.Switches || {})
-            .map(([id, sw]) => [
-                sw.SwitchID || id,
-                sw
-            ])
-    );
-
-    valid = true;
-}
-
-// REFRESH
-
-async function refresh(full = false) {
-
-    if (busy) {
-        return;
-    }
-
-    if (refreshing) {
-
-        pendingRefresh = pendingRefresh || full;
-
-        return;
-    }
-
-    refreshing = true;
-
-    const epoch = generation;
-
-    try {
-
-        if (full || !server.value) {
-
-            const permission = await api('GetPermissions');
-            const result = await api('GetServers');
-
-            if (epoch !== generation) {
-                return;
-            }
-
-            const oldServer = server.value;
-            const oldSection = section.value;
-
-            role = permission.role;
-
-            get('Role').textContent =
-                'Behörighet: ' + role;
-
-            servers = result.servers || {};
-
-            options(server, Object.keys(servers));
-
-            sections();
-
-            if (
-                oldServer !== server.value ||
-                oldSection !== section.value
-            ) {
-
-                if (oldServer !== server.value) {
-                    start = '';
-                    end = '';
-                }
-
-                selectedSwitch = '';
-
-                invalidate();
-            }
-        }
-
-        await loadData(epoch);
-
-        if (epoch === generation && valid) {
-
-            message(
-                'Senast uppdaterad: ' +
-                new Date().toLocaleTimeString('sv-SE')
-            );
-        }
-
-    } catch (error) {
-
-        if (epoch === generation) {
-
-            invalidate();
-
-            message(error.message, true);
-        }
-
-    } finally {
-
-        refreshing = false;
-
-        if (epoch === generation) {
-            render();
-        }
-
-        if (pendingRefresh && !busy) {
-
-            pendingRefresh = false;
-
-            refresh(true);
-        }
-    }
-}
-
-// COMMANDS
-
-async function command(action, data) {
-
-    if (busy || !valid || !canDispatch()) {
-        return;
-    }
-
+function unsubscribe(clearData = true) {
+    closeContextMenu();
     generation++;
 
-    busy = true;
+    for (const stop of subscriptions) stop();
+    subscriptions = [];
 
-    render();
+    valid = connected = received = false;
+    lastUpdate = 0;
 
-    const serverID = server.value;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
 
-    try {
-
-        message('Skickar kommando till Roblox...');
-
-        const result = await api(action, {
-            serverID,
-            ...data
-        });
-
-        message(
-            'Väntar på Roblox: ' + result.commandID
-        );
-
-        let done = false;
-        let successMessage = 'Kommandot genomfört.';
-
-        for (let i = 0; i < 10; i++) {
-
-            await sleep(2000);
-
-            const { command: response } =
-                await api('GetCommandStatus', {
-                    serverID,
-                    commandID: result.commandID
-                });
-
-            if (response.Status === 'Rejected') {
-
-                throw new Error(
-                    response.Result || 'Kommandot avvisades.'
-                );
-            }
-
-            if (response.Status === 'Completed') {
-
-                done = true;
-
-                switch (action) {
-
-                    case 'SetRoute':
-
-                        successMessage =
-                            'Tågväg lagd: ' + response.Result;
-
-                        break;
-
-                    case 'CancelRoute':
-
-                        successMessage =
-                            'Tågvägen har annullerats.';
-
-                        break;
-
-                    case 'SetSwitch':
-
-                        successMessage =
-                            data.switchID +
-                            ' omlagd till ' +
-                            (data.position
-                                ? 'sidoläge.'
-                                : 'rakläge.');
-
-                        break;
-
-                    case 'SetLocalControl':
-
-                        successMessage =
-                            data.switchID +
-                            (data.localControl
-                                ? ' lokalfrigiven.'
-                                : ' återtagen för central manövrering.');
-
-                        break;
-                }
-
-                break;
-            }
-        }
-
-        if (!done) {
-
-            throw new Error(
-                'Inget slutligt svar. Kontrollera kommandot ' +
-                result.commandID +
-                ' innan nytt försök.'
-            );
-        }
-
-        if (
-            action === 'SetRoute' ||
-            action === 'CancelRoute'
-        ) {
-
-            start = '';
-            end = '';
-        }
-
-        await loadData();
-
-        message(successMessage);
-
-    } catch (error) {
-
-        invalidate();
-
-        message(error.message, true);
-
-    } finally {
-
-        busy = false;
-
-        render();
-
-        if (pendingRefresh && !refreshing) {
-
-            pendingRefresh = false;
-
-            refresh(true);
-        }
+    if (clearData) {
+        signals = {};
+        blocks = {};
+        switches = {};
     }
 }
 
-// SWITCH COMMANDS
+function updateValidity() {
+    const age = Date.now() / 1000 - lastUpdate;
+    const previous = valid;
 
-function setSwitch(position) {
+    valid = sessionValid && canView() && connected && received &&
+        lastUpdate > 0 && age >= -10 && age <= HEARTBEAT_TIMEOUT;
 
-    const sw = switches[selectedSwitch];
-
-    if (
-        !valid ||
-        busy ||
-        !canDispatch() ||
-        !switchAvailable(sw) ||
-        sw.Occupied !== false ||
-        switchLocked(sw) ||
-        sw.LocalControl !== false ||
-        sw.Position === position
-    ) {
-        return;
+    if (previous && !valid) {
+        start = "";
+        log("Anslutningen avbröts. Väntar på aktuell data.", true);
     }
 
-    command('SetSwitch', {
-        switchID: selectedSwitch,
-        position
+    if (!previous && valid)
+        log("Anslutning till ställverket etablerad.");
+
+    render();
+}
+
+function scheduleReconnect() {
+    if (reconnectTimer !== null || !auth.currentUser ||
+        !sessionValid || !canView()) return;
+
+    const epoch = authGeneration;
+
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (epoch !== authGeneration) return;
+
+        if (server.value) subscribe(false);
+        else refresh();
+    }, RECONNECT_DELAY);
+}
+
+function subscribe(clearData = true) {
+    unsubscribe(clearData);
+
+    const serverID = server.value;
+    render();
+
+    if (!sessionValid || !serverID || !canView()) return;
+
+    const epoch = generation;
+    const base = `Railway/Servers/${serverID}`;
+
+    function failure(error) {
+        if (epoch !== generation) return;
+
+        unsubscribe(false);
+        log("Realtidsanslutningen misslyckades. Försöker igen.", true);
+        console.error(error);
+        render();
+        scheduleReconnect();
+    }
+
+    function listen(path, callback) {
+        const stop = onValue(ref(db, path), snapshot => {
+            if (epoch !== generation) return;
+            callback(snapshot.val());
+        }, failure);
+
+        if (epoch === generation) subscriptions.push(stop);
+        else stop();
+    }
+
+    listen(".info/connected", data => {
+        connected = data === true;
+        updateValidity();
+    });
+
+    listen(`${base}/Status`, data => {
+        lastUpdate = Number(data?.LastUpdate || 0);
+        updateValidity();
+    });
+
+    listen(`${base}/Sections`, data => {
+        if (!data) {
+            received = false;
+            return updateValidity();
+        }
+
+        const allSignals = Object.create(null);
+        const allBlocks = Object.create(null);
+        const allSwitches = Object.create(null);
+
+        for (const [area, content] of Object.entries(data)) {
+            for (const [category, target, idField, name] of [
+                ["Signals", allSignals, "SignalID", "signal"],
+                ["Blocks", allBlocks, null, "block"],
+                ["Switches", allSwitches, "SwitchID", "växel"]
+            ]) {
+                for (const [id, object] of Object.entries(content[category] || {})) {
+                    const objectID = (idField && object[idField]) || id;
+
+                    if (Object.hasOwn(target, objectID)) {
+                        failure(new Error(`Duplicerat ${name}-ID: ${objectID}`));
+                        return;
+                    }
+
+                    target[objectID] = { ...object, Section: area };
+                }
+            }
+        }
+
+        signals = allSignals;
+        blocks = allBlocks;
+        switches = allSwitches;
+        received = true;
+
+        options(section, ["ALL", ...Object.keys(data)],
+            { ALL: "Hela spårnätet" });
+
+        updateValidity();
     });
 }
 
-function setLocalControl() {
+// SERVERLISTA OCH BEHÖRIGHET
 
-    const sw = switches[selectedSwitch];
+async function refresh() {
+    if (loading || !auth.currentUser) return;
 
-    if (
-        !valid ||
-        busy ||
-        !canDispatch() ||
-        !switchAvailable(sw) ||
-        sw.Occupied !== false ||
-        switchLocked(sw) ||
-        sw.LocalAvailable !== true ||
-        typeof sw.LocalControl !== 'boolean'
-    ) {
-        return;
+    loading = true;
+    const epoch = authGeneration;
+    renderControls();
+
+    try {
+        const permission = await api("GetPermissions");
+        if (epoch !== authGeneration) return;
+
+        role = permission.role;
+        sessionValid = canView();
+
+        if (!sessionValid) {
+            unsubscribe();
+            return;
+        }
+
+        const result = await api("GetServers");
+        if (epoch !== authGeneration) return;
+
+        servers = result.servers || {};
+
+        const previousServer = server.value;
+        const ids = Object.keys(servers);
+
+        if (previousServer && !ids.includes(previousServer))
+            ids.push(previousServer);
+
+        const names = Object.fromEntries(ids.map((id, index) => [
+            id, id === "Studio" ? "Studio" : `Spelserver ${index + 1}`
+        ]));
+
+        options(server, ids, names);
+        updateSections();
+
+        const changed = previousServer !== server.value;
+
+        if (!subscriptions.length || changed) {
+            if (changed) {
+                selected = null;
+                start = "";
+            }
+            subscribe(changed);
+        }
+
+        if (!ids.length) log("Inga aktiva spelservrar.");
+
+        updateValidity();
+
+    } catch (error) {
+        if (epoch !== authGeneration) return;
+
+        // Endast autentiseringsfel ska ogiltigförklara sessionen.
+        const authenticationError = /session|obehörig användare|inaktivt|tjänstekoden har ändrats/i
+            .test(error.message);
+
+        if (error.apiRejected && authenticationError) {
+            sessionValid = false;
+            unsubscribe(false);
+        }
+
+        log(error.message, true);
+
+        if (!subscriptions.length) scheduleReconnect();
+
+    } finally {
+        if (epoch === authGeneration) {
+            loading = false;
+            render();
+        }
+    }
+}
+
+// INDIVIDUELLA KOMMANDOSVAR FRÅN FIREBASE
+
+function waitForCommand(serverID, commandID, requestID, epoch) {
+    return new Promise((resolve, reject) => {
+        let finished = false;
+        let stop = null;
+        let timer = null;
+
+        function finish(error, result) {
+            if (finished) return;
+            finished = true;
+
+            clearTimeout(timer);
+            stop?.();
+            commandListeners.delete(requestID);
+
+            if (error) reject(error);
+            else resolve(result);
+        }
+
+        commandListeners.set(requestID, () => {
+            finish(new Error("Kommandobevakningen avbröts."));
+        });
+
+        timer = setTimeout(() => {
+            finish(new Error(
+                "Inget slutligt svar. Kontrollera spårplanen."
+            ));
+        }, COMMAND_TIMEOUT);
+
+        const path = `Railway/Servers/${serverID}/Commands/${commandID}`;
+
+        try {
+            stop = onValue(ref(db, path), snapshot => {
+                if (epoch !== authGeneration) {
+                    finish(new Error("Sessionen har ändrats."));
+                    return;
+                }
+
+                const data = snapshot.val();
+
+                if (!data) {
+                    finish(new Error("Kommandot finns inte längre."));
+                    return;
+                }
+
+                if (data.Status === "Completed") {
+                    finish(null, data);
+                } else if (data.Status === "Rejected") {
+                    finish(new Error(data.Result || "Manövern avvisades av ställverket."));
+                }
+            }, error => {
+                finish(new Error("Kunde inte läsa kommandosvaret: " + error.message));
+            });
+
+            if (finished) stop();
+
+        } catch (error) {
+            finish(error);
+        }
+    });
+}
+
+// KOMMANDON
+
+async function command(action, data) {
+    if (!valid) return;
+    if (action === "SetSwitch" ? !canOperateSwitch() : !canDispatch()) return;
+
+    const serverID = server.value;
+    const epoch = authGeneration;
+    const keys = commandKeys(action, data, serverID);
+
+    for (const pending of pendingCommands.values()) {
+        if (keys.some(key => pending.keys.includes(key))) {
+            log("En manöver pågår redan för objektet.");
+            return;
+        }
     }
 
-    command('SetLocalControl', {
-        switchID: selectedSwitch,
+    const requestID = Symbol(action);
+    pendingCommands.set(requestID, { keys, serverID, action });
+
+    const names = {
+        SetRoute: "Tågväg",
+        CancelRoute: "Återtagning av tågväg",
+        SetSwitch: "Växelomläggning",
+        SetLocalControl: "Ändrad växelmanövrering",
+        SetSignalAspect: "Manuell signalmanöver",
+        ResetSignalAspect: "Återställning av signalautomatik",
+        SetBlockOccupied: data.occupied ? "Tvångsbeläggning" : "Tvångsfrigöring",
+        ResetBlockOccupied: "Återställning av blockautomatik",
+        ClearBlock: "Rensning av tågnummer"
+    };
+
+    const name = names[action] || "Manöver";
+    render();
+
+    try {
+        log(name + " begärd.");
+
+        // Endast ett API-anrop per manöver.
+        const result = await api(action, { serverID, ...data });
+
+        if (epoch !== authGeneration) return;
+
+        if (!result.commandID)
+            throw new Error("Kommandot saknar CommandID.");
+
+        // Varje kommando har en oberoende Firebase-prenumeration.
+        await waitForCommand(serverID, result.commandID, requestID, epoch);
+
+        if (epoch === authGeneration)
+            log(name + " genomförd.");
+
+    } catch (error) {
+        if (epoch === authGeneration)
+            log(name + ": " + error.message, true);
+
+        // Ett misslyckat kommando påverkar inte anslutningen
+        // eller andra pågående manövrer.
+
+    } finally {
+        pendingCommands.delete(requestID);
+
+        if (epoch === authGeneration) render();
+    }
+}
+
+// VÄXELMANÖVRERING
+
+function setSwitch(position) {
+    if (selected?.type !== "switch") return;
+
+    const sw = switches[selected.id];
+
+    if (!valid || isPending("switch", selected.id) ||
+        !canOperateSwitch() || !switchFree(sw) ||
+        sw.LocalControl !== false || sw.Position === position) return;
+
+    command("SetSwitch", { switchID: selected.id, position });
+}
+
+function setLocal() {
+    if (selected?.type !== "switch") return;
+
+    const sw = switches[selected.id];
+
+    if (!valid || isPending("switch", selected.id) ||
+        !canDispatch() || !switchFree(sw) ||
+        sw.LocalAvailable !== true) return;
+
+    command("SetLocalControl", {
+        switchID: selected.id,
         localControl: !sw.LocalControl
     });
 }
 
-// EVENTS
+// HÄNDELSER
 
-nav.addEventListener('click', () => refresh(true));
+nav.addEventListener("click", refresh);
 
 server.onchange = () => {
-
-    generation++;
-
-    start = '';
-    end = '';
-    selectedSwitch = '';
-
-    sections();
-    invalidate();
-    refresh(true);
+    selected = null;
+    start = "";
+    updateSections();
+    subscribe();
 };
 
-section.onchange = () => {
+section.onchange = render;
+get("Refresh").onclick = refresh;
+get("Clear").onclick = clearSelection;
+get("Straight").onclick = () => setSwitch(false);
+get("Diverging").onclick = () => setSwitch(true);
+get("Local").onclick = setLocal;
 
-    generation++;
+get("Cancel").onclick = () => {
+    const routeID = selectedData()?.RouteID;
 
-    selectedSwitch = '';
-
-    invalidate();
-    refresh(true);
+    if (routeID && canDispatch() && !isPending("route", routeID))
+        command("CancelRoute", { routeID });
 };
 
-route.onchange = controls;
+get("ZoomIn").onclick = () => zoomRailwayMap(get("Map"), 0.25);
+get("ZoomOut").onclick = () => zoomRailwayMap(get("Map"), -0.25);
+get("Overview").onclick = () => zoomRailwayMap(get("Map"), 0, true);
 
-get('Refresh').onclick = () => refresh(true);
-
-get('ClearSelection').onclick = clearSelection;
-
-get('CloseSwitch').onclick = closeSwitch;
-
-get('SwitchStraight').onclick = () => setSwitch(false);
-
-get('SwitchDiverging').onclick = () => setSwitch(true);
-
-get('SwitchLocal').onclick = setLocalControl;
-
-get('SetRoute').onclick = () => {
-
-    if (start && end && start !== end) {
-
-        command('SetRoute', {
-            startSignal: start,
-            endSignal: end
-        });
-    }
-};
-
-get('CancelRoute').onclick = () => {
-
-    if (route.value) {
-
-        command('CancelRoute', {
-            routeID: route.value
-        });
-    }
-};
-
-// AUTOMATIC REFRESH
-
-let count = 0;
-
-async function poll() {
-
+get("Fullscreen").onclick = async () => {
     try {
-
-        if (
-            page.classList.contains('active') &&
-            !document.hidden &&
-            auth.currentUser &&
-            !busy &&
-            !refreshing
-        ) {
-
-            await refresh(++count % 6 === 0);
-        }
-
-    } finally {
-
-        setTimeout(poll, 5000);
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await get("Panel").requestFullscreen();
+    } catch {
+        log("Helskärmsläge är inte tillgängligt.", true);
     }
+};
+
+// AUTENTISERING
+
+onAuthStateChanged(auth, user => {
+    authGeneration++;
+    const epoch = authGeneration;
+
+    permissionSubscription?.();
+    permissionSubscription = null;
+
+    unsubscribe();
+
+    for (const cancel of [...commandListeners.values()]) cancel();
+    commandListeners.clear();
+    pendingCommands.clear();
+
+    loading = sessionValid = false;
+    role = start = "";
+    selected = null;
+
+    if (user) {
+        permissionSubscription = onValue(
+            ref(db, `Permissions/${user.uid}/Role`),
+            snapshot => {
+                if (epoch !== authGeneration) return;
+
+                role = snapshot.val() || "";
+
+                if (!canView()) {
+                    sessionValid = false;
+                    unsubscribe();
+                } else if (!sessionValid) {
+                    refresh();
+                }
+
+                updateValidity();
+            },
+            () => {
+                if (epoch !== authGeneration) return;
+
+                role = "";
+                sessionValid = false;
+                unsubscribe();
+                render();
+            }
+        );
+
+        if (page.classList.contains("active")) refresh();
+    }
+
+    render();
+});
+
+// AUTOMATISK ANSLUTNINGSKONTROLL
+
+function activePage() {
+    return page.classList.contains("active") &&
+        !document.hidden && !!auth.currentUser;
 }
 
-setTimeout(poll, 5000);
+setInterval(() => {
+    const age = Date.now() / 1000 - lastUpdate;
 
+    if (valid && age > HEARTBEAT_TIMEOUT)
+        updateValidity();
+}, 1000);
+
+setInterval(() => {
+    if (activePage() && !loading && !valid) refresh();
+}, 10000);
+
+setInterval(() => {
+    if (activePage()) refresh();
+}, REFRESH_INTERVAL);
+
+window.addEventListener("online", () => {
+    if (auth.currentUser) refresh();
+});
+
+options(section, ["ALL"], { ALL: "Hela spårnätet" });
+log("Ställverket startat.");
 render();

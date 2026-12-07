@@ -1,19 +1,32 @@
-import { railwayLayouts } from "./railwayLayout.js";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const mapCache = new WeakMap();
 
-const COLORS = {
-    unknown: "#444b55",
-    free: "#8a949f",
+
+
+
+
+
+import { getRailwayLayout } from "./railwayLayout.js";
+
+const NS = "http://www.w3.org/2000/svg";
+const cache = new WeakMap();
+
+const C = {
+    unknown: "#454b50",
+    free: "#aeb4b8",
     occupied: "#ed5555",
     reserved: "#65d88b",
     local: "#eac34f",
-    selected: "#69aaff"
+    selected: "#69aaff",
+    background: "#101416"
 };
 
-function createSVG(type, attributes = {}, text) {
-    const element = document.createElementNS(SVG_NS, type);
+// ==========================================
+// SVG HELPERS
+// ==========================================
+
+function svg(type, attributes = {}, text) {
+
+    const element = document.createElementNS(NS, type);
 
     for (const [key, value] of Object.entries(attributes)) {
         element.setAttribute(key, value);
@@ -26,7 +39,8 @@ function createSVG(type, attributes = {}, text) {
     return element;
 }
 
-function setAttribute(element, key, value) {
+function attr(element, key, value) {
+
     value = String(value);
 
     if (element.getAttribute(key) !== value) {
@@ -34,624 +48,686 @@ function setAttribute(element, key, value) {
     }
 }
 
-function setText(element, value) {
-    value = String(value);
+function text(element, value) {
 
-    if (element.textContent !== value) {
+    if (element.textContent !== String(value)) {
         element.textContent = value;
     }
 }
 
-function createText(x, y, value, size = 14) {
-    return createSVG("text", {
+function label(x, y, value, size = 16) {
+
+    return svg("text", {
         x,
         y,
-        fill: "#dce1e8",
+        fill: "#b8bec2",
         "font-size": size,
         "text-anchor": "middle",
-        "font-family": "DM Sans, sans-serif",
         "pointer-events": "none"
     }, value);
 }
 
-function createTrack(points) {
-    return createSVG("polyline", {
+function track(points, width = 6) {
+
+    return svg("polyline", {
         points: points.map(p => p.join(",")).join(" "),
         fill: "none",
-        stroke: COLORS.unknown,
-        "stroke-width": 7,
-        "stroke-linejoin": "round",
-        class: "railway-map-track"
+        stroke: C.unknown,
+        "stroke-width": width,
+        "stroke-linejoin": "round"
     });
 }
 
-export function trainInfo(block) {
-    try {
-        const trains =
-            typeof block.TrainInformation === "string"
-                ? JSON.parse(block.TrainInformation)
-                : block.TrainInformation;
-
-        return Array.isArray(trains) ? trains : [];
-    } catch {
-        return [];
-    }
+function contextClickable(element, callback) {
+    element.addEventListener("contextmenu", event => {
+        event.preventDefault(); event.stopPropagation(); callback(event);
+    });
 }
+function manualMarker(x, y) {
+    return svg("text", {x,y,fill:C.local,"font-size":16,"font-weight":"bold","text-anchor":"middle","pointer-events":"none",visibility:"hidden"}, "M");
+}
+function clickable(element, callback, name) {
 
-function bindClick(element, callback) {
+    element.setAttribute("role", "button");
+    element.setAttribute("tabindex", "0");
+    element.setAttribute("aria-label", name);
+
+    element.classList.add("railway-map-object");
+
     element.addEventListener("click", callback);
 
     element.addEventListener("keydown", event => {
+
         if (event.key === "Enter" || event.key === " ") {
+
             event.preventDefault();
+
             callback();
         }
     });
 }
 
-function createMap(container, section) {
+// ==========================================
+// TRAIN INFORMATION
+// ==========================================
+
+export function trainInfo(block) {
+
+    try {
+
+        const data =
+            typeof block?.TrainInformation === "string"
+                ? JSON.parse(block.TrainInformation)
+                : block?.TrainInformation;
+
+        return Array.isArray(data) ? data : [];
+
+    } catch {
+
+        return [];
+    }
+}
+
+// ==========================================
+// CREATE MAP
+// ==========================================
+
+function createMap(container, section, layout, serverID) {
 
     container.replaceChildren();
 
     const state = {
         section,
-        signals: new Map(),
+        serverID,
+        layout,
+
         blocks: new Map(),
+        signals: new Map(),
         switches: new Map(),
-        enabled: false,
-        onClick: null,
-        onSwitchClick: null,
-        note: null
+
+        callbacks: {},
+        zoom: 1
     };
 
-    mapCache.set(container, state);
+    cache.set(container, state);
 
-    const layout = Object.hasOwn(railwayLayouts, section)
-        ? railwayLayouts[section]
-        : null;
+    if (!layout.signals.length) {
 
-    if (!layout) {
         container.textContent =
-            "Ingen spårplan har konfigurerats.";
+            "Väntar på spårplan från Roblox...";
+
         return state;
     }
 
-    const svg = createSVG("svg", {
+    const map = svg("svg", {
         viewBox: `0 0 ${layout.width} ${layout.height}`,
         class: "railway-map-svg"
     });
 
-    // BACKGROUND
+    state.svg = map;
 
-    const defs = createSVG("defs");
+    const tracks = svg("g");
+    const objects = svg("g");
+    const trains = svg("g");
 
-    const pattern = createSVG("pattern", {
-        id: "railwayGrid",
-        width: 25,
-        height: 25,
-        patternUnits: "userSpaceOnUse"
-    });
+    map.append(tracks, objects, trains);
 
-    pattern.append(createSVG("path", {
-        d: "M25 0 H0 V25",
-        fill: "none",
-        stroke: "#252d37"
-    }));
+    for (const item of layout.labels || []) {
 
-    defs.append(pattern);
-    svg.append(defs);
+        map.prepend(
+            label(item.x, item.y, item.text, 20)
+        );
+    }
 
-    svg.append(createSVG("rect", {
-        width: layout.width,
-        height: layout.height,
-        fill: "url(#railwayGrid)"
-    }));
-
+    // ======================================
     // BLOCKS
+    // ======================================
 
     for (const block of layout.blocks || []) {
 
-        const track = createTrack(block.points);
+        const line = track(block.points);
+        const hit = track(block.points, 32);
+
+        attr(hit, "stroke", "transparent");
 
         const first = block.points[0];
-        const last = block.points[block.points.length - 1];
+        const last = block.points.at(-1);
 
         const x = (first[0] + last[0]) / 2;
         const y = (first[1] + last[1]) / 2;
 
-        const label = createText(x, y + 28, block.id, 12);
-        const trains = createSVG("g");
+        const trainGroup = svg("g");
+        const manual = manualMarker(x, y - 15);
+        objects.append(manual);
+        contextClickable(hit, event => state.callbacks.blockContext?.(event, block.id));
 
-        svg.append(track, label, trains);
+        clickable(hit, () => {
+
+            state.callbacks.block?.(block.id);
+
+        }, "Spårledning");
+
+        tracks.append(line, hit);
+        trains.append(trainGroup);
 
         state.blocks.set(block.id, {
-            track,
-            label,
-            trains,
+            line,
+            trainGroup,
+            manual,
             x,
             y,
-            trainSignature: ""
+            signature: ""
         });
     }
 
+    // ======================================
     // SWITCHES
+    // ======================================
 
     for (const sw of layout.switches || []) {
 
-        const straight = createTrack(sw.straight);
-        const diverging = createTrack(sw.diverging);
+        const straight = track(sw.straight);
+        const diverging = track(sw.diverging);
 
-        const group = createSVG("g", {
-            class: "railway-map-switch",
-            transform: `translate(${sw.x} ${sw.y})`,
-            role: "button",
-            "aria-label": sw.id
+        const group = svg("g", {
+            transform: `translate(${sw.x} ${sw.y})`
         });
 
-        const hitbox = createSVG("circle", {
-            r: 28,
+        const hit = svg("circle", {
+            r: 30,
             fill: "transparent"
         });
 
-        const marker = createSVG("circle", {
-            r: 14,
-            fill: "#202630",
-            stroke: COLORS.free,
-            "stroke-width": 2
+        const marker = svg("circle", {
+            r: 10,
+            fill: C.background,
+            stroke: C.unknown,
+            "stroke-width": 3
         });
 
-        const symbol = createText(0, 5, "V", 14);
-        const label = createText(0, -30, sw.id, 14);
-        const status = createText(0, 40, "Okänd", 12);
+        const indicator = svg("path", {
+            d: "M-15 24 H15",
+            stroke: C.unknown,
+            "stroke-width": 4,
+            fill: "none"
+        });
 
-        const title = createSVG("title", {}, sw.id);
+        const title = svg("title", {}, "Växel");
 
         group.append(
-            hitbox,
+            hit,
             marker,
-            symbol,
-            label,
-            status,
+            indicator,
             title
         );
 
-        const switchState = {
+        clickable(group, () => {
+
+            state.callbacks.switch?.(sw.id);
+
+        }, "Växel");
+
+        tracks.append(straight, diverging);
+        objects.append(group);
+
+        state.switches.set(sw.id, {
             straight,
             diverging,
-            group,
             marker,
-            symbol,
-            status,
-            title,
-            available: false
-        };
-
-        bindClick(group, () => {
-            if (
-                switchState.available &&
-                typeof state.onSwitchClick === "function"
-            ) {
-                state.onSwitchClick(sw.id);
-            }
+            indicator,
+            title
         });
-
-        state.switches.set(sw.id, switchState);
-
-        svg.append(straight, diverging, group);
     }
 
+    // ======================================
     // SIGNALS
+    // ======================================
 
     for (const signal of layout.signals || []) {
-
-        const group = createSVG("g", {
-            class: "railway-map-signal",
-            transform: `translate(${signal.x} ${signal.y})`,
-            role: "button",
-            "aria-label": signal.id
-        });
 
         const direction =
             signal.direction === "left" ? -1 : 1;
 
-        const pole = createSVG("line", {
-            x1: 0,
-            y1: 0,
-            x2: 0,
-            y2: -25,
-            stroke: "#89939f",
+        const group = svg("g", {
+            transform: `
+                translate(${signal.x} ${signal.y})
+                rotate(${direction === -1 ? 180 : 0})
+            `
+        });
+
+        const hit = svg("rect", {
+            x: -30,
+            y: -65,
+            width: 60,
+            height: 70,
+            fill: "transparent"
+        });
+
+        const pole = svg("path", {
+            d: "M0 0 V-24",
+            stroke: C.free,
             "stroke-width": 2
         });
 
-        const housing = createSVG("rect", {
-            x: -14,
-            y: -65,
-            width: 28,
-            height: 40,
-            rx: 4,
-            fill: "#303944",
-            stroke: "#66717e",
-            "stroke-width": 1.5
+        const housing = svg("rect", {
+            x: -21,
+            y: -48,
+            width: 42,
+            height: 24,
+            rx: 2,
+            fill: "#242a2e",
+            stroke: C.free,
+            "stroke-width": 2
         });
 
-        const lamp = createSVG("circle", {
-            cx: 0,
-            cy: -45,
-            r: 8,
-            fill: "#555b64"
+        const lamp = svg("circle", {
+            cx: 10,
+            cy: -36,
+            r: 7,
+            fill: C.unknown
         });
 
-        const arrow = createSVG("polygon", {
-            points: `
-                ${direction * 20},-50
-                ${direction * 30},-45
-                ${direction * 20},-40
-            `,
-            fill: "#aeb6c1"
+        const arrow = svg("path", {
+            d: "M-13 -43 L-3 -36 L-13 -29 Z",
+            fill: C.free
         });
 
-        const label = createText(0, -78, signal.id);
-
-        const title = createSVG(
-            "title", {}, "Okänd signalbild"
-        );
+        const manual = manualMarker(0, -57);
+        if (direction === -1) attr(manual, "transform", "rotate(180 0 -57)");
+        contextClickable(group, event => state.callbacks.signalContext?.(event, signal.id));
+        const title = svg("title", {}, "Signal");
 
         group.append(
+            hit,
             pole,
             housing,
             lamp,
             arrow,
-            label,
+            manual,
             title
         );
 
-        const signalState = {
-            group,
+        clickable(group, () => {
+
+            state.callbacks.signal?.(signal.id);
+
+        }, "Signal");
+
+        objects.append(group);
+
+        state.signals.set(signal.id, {
             housing,
             lamp,
-            title,
-            available: false
-        };
-
-        bindClick(group, () => {
-            if (
-                state.enabled &&
-                signalState.available &&
-                typeof state.onClick === "function"
-            ) {
-                state.onClick(signal.id);
-            }
+            manual,
+            title
         });
-
-        state.signals.set(signal.id, signalState);
-
-        svg.append(group);
     }
 
-    container.append(svg);
-
-    const note = document.createElement("div");
-    note.className = "railway-note";
-
-    container.append(note);
-
-    state.note = note;
+    container.append(map);
 
     return state;
 }
 
-// TRAIN INFORMATION
+// ==========================================
+// UPDATE TRAINS
+// ==========================================
 
-function updateTrains(block, data) {
+function updateTrains(block, data, callback, contextCallback) {
 
-    const trains = data?.Occupied === true
+    const trains = data
         ? trainInfo(data)
         : [];
 
     const signature = JSON.stringify(trains);
 
-    if (block.trainSignature === signature) {
+    if (signature === block.signature) {
         return;
     }
 
-    block.trainSignature = signature;
-    block.trains.replaceChildren();
+    block.signature = signature;
+
+    block.trainGroup.replaceChildren();
 
     trains.forEach((train, index) => {
 
         const x = block.x;
-        const y = block.y + 65 + index * 38;
+        const y = block.y + 55 + index * 36;
 
-        const background = createSVG("rect", {
-            x: x - 65,
-            y: y - 18,
-            width: 130,
-            height: 24,
-            rx: 3,
-            fill: "#50282d",
-            stroke: COLORS.occupied
-        });
+        const group = svg("g");
 
-        const number = createText(
-            x,
-            y,
-            train.TrainNumber || "Okänt",
-            14
+        group.append(
+
+            svg("rect", {
+                x: x - 58,
+                y: y - 22,
+                width: 116,
+                height: 30,
+                rx: 2,
+                fill: "#351e21",
+                stroke: C.occupied
+            }),
+
+            label(
+                x,
+                y,
+                train.TrainNumber || "—",
+                19
+            )
         );
 
-        const destination = createText(
-            x,
-            y + 18,
-            train.Destination || "",
-            11
+        clickable(
+            group,
+            callback,
+            "Tåginformation"
         );
 
-        block.trains.append(
-            background,
-            number,
-            destination
-        );
+        contextClickable(group, contextCallback);
+        block.trainGroup.append(group);
     });
 }
 
-// UPDATE BLOCKS
+// ==========================================
+// RENDER MAP
+// ==========================================
 
-function updateBlocks(state, blocks, valid) {
+export function renderRailwayMap(container, config) {
+
+    const {
+        section,
+        serverID,
+        valid,
+        blocks = {},
+        signals = {},
+        switches = {},
+        selected,
+        start
+    } = config;
+
+    let state = cache.get(container);
+
+    let layout;
+
+    // Behåll befintlig karta vid ett tillfälligt
+    // anslutningsavbrott inom samma område.
+
+    if (
+        !Object.keys(signals).length &&
+        state?.section === section &&
+        state?.serverID === serverID &&
+        state?.layout?.signals.length
+    ) {
+
+        layout = state.layout;
+
+    } else {
+
+        layout = getRailwayLayout(
+            section,
+            signals,
+            blocks,
+            switches
+        );
+    }
+
+    // Bygg endast om kartan när topologin ändras.
+
+    if (
+        !state ||
+        state.section !== section ||
+        state.serverID !== serverID ||
+        state.layout !== layout
+    ) {
+
+        state = createMap(
+            container,
+            section,
+            layout,
+            serverID
+        );
+    }
+
+    state.callbacks = config.callbacks || {};
+
+    // ======================================
+    // BLOCK OCCUPANCY
+    // ======================================
 
     for (const [id, block] of state.blocks) {
 
         const data = valid ? blocks[id] : null;
 
-        let color = COLORS.unknown;
+        let color = C.unknown;
 
-        if (data) {
-            color = data.Occupied === true
-                ? COLORS.occupied
-                : data.RouteID
-                    ? COLORS.reserved
-                    : COLORS.free;
+        if (data?.Occupied === true) {
+
+            color = C.occupied;
+
+        } else if (data?.Occupied === false) {
+
+            color = data.RouteID
+                ? C.reserved
+                : C.free;
         }
 
-        setAttribute(block.track, "stroke", color);
+        attr(block.line, "stroke", color);
 
-        setText(
-            block.label,
-            id + (data ? "" : " · okänd")
+        attr(
+            block.line,
+            "stroke-width",
+
+            selected?.type === "block" &&
+            selected.id === id
+                ? 10
+                : 6
         );
 
-        updateTrains(block, data);
+        attr(block.manual, "visibility", data?.Manual === true ? "visible" : "hidden");
+        updateTrains(block, data, () => {
+
+            state.callbacks.block?.(id);
+        }, event => state.callbacks.blockContext?.(event, id));
     }
-}
 
-// UPDATE SIGNALS
-
-function updateSignals(state, signals, start, end, valid) {
+    // ======================================
+    // SIGNAL ASPECTS
+    // ======================================
 
     for (const [id, signal] of state.signals) {
 
         const data = valid ? signals[id] : null;
-        const selected = id === start || id === end;
 
-        let color = "#555b64";
+        const aspect = data?.Aspect || "";
+        const color = aspect === "Stop" || aspect === "DvargStopp" ? C.occupied
+            : aspect.startsWith("Kor") || aspect.startsWith("VantaKor") ? C.reserved
+            : aspect === "VantaStopp" ? C.local
+            : aspect.startsWith("RorelseTillaten") ? "#ffffff" : C.unknown;
+        attr(signal.manual, "visibility", data?.Manual === true ? "visible" : "hidden");
 
-        if (data?.Aspect === "Stop") {
-            color = COLORS.occupied;
-        } else if (data?.Aspect?.startsWith("Kor")) {
-            color = COLORS.reserved;
-        }
+        const marked =
+            id === start ||
 
-        signal.available = !!data;
+            (
+                selected?.type === "signal" &&
+                selected.id === id
+            );
 
-        setAttribute(signal.lamp, "fill", color);
+        attr(signal.lamp, "fill", color);
 
-        setAttribute(
+        attr(
             signal.housing,
             "stroke",
-            selected ? COLORS.selected : "#66717e"
+            marked ? C.selected : C.free
         );
 
-        setAttribute(
+        attr(
             signal.housing,
             "stroke-width",
-            selected ? 3 : 1.5
+            marked ? 4 : 2
         );
 
-        setAttribute(
-            signal.group,
-            "opacity",
-            data ? 1 : 0.5
-        );
-
-        setText(
+        text(
             signal.title,
-            data?.Aspect || "Okänd signalbild"
-        );
-
-        const clickable = !!data && state.enabled;
-
-        signal.group.style.cursor =
-            clickable ? "pointer" : "default";
-
-        setAttribute(
-            signal.group,
-            "tabindex",
-            clickable ? 0 : -1
-        );
-
-        setAttribute(
-            signal.group,
-            "aria-disabled",
-            !clickable
+            (data?.Aspect || "Okänt signalbesked") + (data?.Manual ? " · Manuell styrning" : "")
         );
     }
-}
 
-// UPDATE SWITCHES
-
-function updateSwitches(state, switches, selected, valid) {
+    // ======================================
+    // SWITCH POSITIONS
+    // ======================================
 
     for (const [id, sw] of state.switches) {
 
         const data = valid ? switches[id] : null;
 
-        const available =
-            !!data && typeof data.Position === "boolean";
+        const known =
+            typeof data?.Position === "boolean" &&
+            typeof data?.Occupied === "boolean" &&
+            typeof data?.LocalControl === "boolean";
 
         const position = data?.Position === true;
 
-        const occupied = data?.Occupied === true;
+        const occupied = data?.Occupied === true || data?.ActualOccupied === true;
 
         const locked =
-            data?.Locked === true || !!data?.RouteID;
+            data?.Locked === true ||
+            !!data?.RouteID;
 
-        const local = data?.LocalControl === true;
+        let color = C.unknown;
 
-        let color = COLORS.unknown;
-        let status = "Okänd";
-        let symbol = "?";
+        if (known) {
 
-        if (available) {
+            color = occupied
+                ? C.occupied
 
-            color = COLORS.free;
-            status = position ? "Sidoläge" : "Rakläge";
-            symbol = "V";
+                : locked
+                    ? C.reserved
 
-            if (local) {
-                color = COLORS.local;
-                status += " · Lokal";
-                symbol = "M";
-            }
+                    : data.LocalControl
+                        ? C.local
 
-            if (locked) {
-                color = COLORS.reserved;
-                status += " · Låst";
-                symbol = "L";
-            }
-
-            if (occupied) {
-                color = COLORS.occupied;
-                status += " · Belagd";
-                symbol = "!";
-            }
+                        : C.free;
         }
 
-        setAttribute(
+        attr(
             sw.straight,
             "stroke",
+
             occupied
-                ? COLORS.occupied
-                : available && !position
+                ? C.occupied
+
+                : known && !position
                     ? color
-                    : COLORS.unknown
+                    : C.unknown
         );
 
-        setAttribute(
+        attr(
             sw.diverging,
             "stroke",
+
             occupied
-                ? COLORS.occupied
-                : available && position
+                ? C.occupied
+
+                : known && position
                     ? color
-                    : COLORS.unknown
+                    : C.unknown
         );
 
-        setAttribute(
+        attr(
             sw.straight,
             "stroke-width",
-            available && !position ? 9 : 5
+            known && !position ? 7 : 4
         );
 
-        setAttribute(
+        attr(
             sw.diverging,
             "stroke-width",
-            available && position ? 9 : 5
+            known && position ? 7 : 4
         );
 
-        setAttribute(
+        const marked =
+            selected?.type === "switch" &&
+            selected.id === id;
+
+        attr(
             sw.marker,
             "stroke",
-            selected === id ? COLORS.selected : color
+            marked ? C.selected : color
         );
 
-        setAttribute(
-            sw.marker,
-            "stroke-width",
-            selected === id ? 4 : 2
+        attr(
+            sw.indicator,
+            "stroke",
+            color
         );
 
-        setText(sw.symbol, symbol);
-        setText(sw.status, status);
-        setText(sw.title, `${id}: ${status}`);
+        attr(
+            sw.indicator,
+            "d",
 
-        sw.available = available;
-
-        sw.group.style.cursor =
-            available ? "pointer" : "default";
-
-        setAttribute(
-            sw.group,
-            "tabindex",
-            available ? 0 : -1
+            position
+                ? "M-15 15 L15 35"
+                : "M-15 24 H15"
         );
 
-        setAttribute(
-            sw.group,
-            "aria-disabled",
-            !available
+        text(
+            sw.title,
+
+            !known
+                ? "Okänt växelläge"
+
+                : occupied
+                    ? "Belagd växel"
+
+                    : locked
+                        ? "Låst växel"
+
+                        : data.LocalControl
+                            ? "Lokalfrigiven växel"
+
+                            : position
+                                ? "Sidoläge"
+                                : "Rakläge"
         );
     }
 }
 
-// MAIN RENDER
+// ==========================================
+// ZOOM
+// ==========================================
 
-export function renderRailwayMap(
+export function zoomRailwayMap(
     container,
-    section,
-    signals,
-    blocks,
-    start,
-    end,
-    onClick,
-    valid,
-    enabled,
-    switches = {},
-    selectedSwitch = "",
-    onSwitchClick = null
+    change = 0,
+    reset = false
 ) {
 
-    let state = mapCache.get(container);
+    const state = cache.get(container);
 
-    if (!state || state.section !== section) {
-        state = createMap(container, section);
+    if (!state?.svg) {
+        return;
     }
 
-    state.onClick = onClick;
-    state.onSwitchClick = onSwitchClick;
-    state.enabled = !!enabled && !!valid;
+    state.zoom = reset
 
-    updateBlocks(state, blocks || {}, valid);
+        ? 1
 
-    updateSignals(
-        state,
-        signals || {},
-        start,
-        end,
-        valid
-    );
-
-    updateSwitches(
-        state,
-        switches || {},
-        selectedSwitch,
-        valid
-    );
-
-    if (state.note) {
-        setText(
-            state.note,
-            valid
-                ? "Klicka på en signal för tågväg eller en växel för manövrering."
-                : "Ingen aktuell data – spårplanen är inte aktiv."
+        : Math.max(
+            1,
+            Math.min(4, state.zoom + change)
         );
-    }
+
+    const { width, height } = state.layout;
+
+    const w = width / state.zoom;
+    const h = height / state.zoom;
+
+    attr(
+        state.svg,
+        "viewBox",
+        `${(width-w)/2} ${(height-h)/2} ${w} ${h}`
+    );
 }
+
+
+
+

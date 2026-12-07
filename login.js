@@ -20,7 +20,7 @@ const firebaseConfig = {
     appId: "1:586996179896:web:90a3d49b56765c44ae654d"
 };
 
-const API_URL = "https://script.google.com/macros/s/AKfycbxpO-JNiCblMe7N16cPYhnOG_cWm1hS4_hYcMFKQiLtakfGxfPXP_OJ2oTJRoX4yw31qQ/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbz35fMsXncRuQwsyt5AF56q3RYgi9k6tCEki9lIvck_-mp6_oiY6yOIIm2aWBp0Voq4aA/exec";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
